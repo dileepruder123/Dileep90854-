@@ -35,17 +35,31 @@ export function apply(m: Mat, x: number, y: number): Pt {
   return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
 }
 const D2R = Math.PI / 180;
-export function objMatrix(o: { x: number; y: number; sx: number; sy: number; rot: number; skx: number }): Mat {
+export function objMatrix(o: {
+  x: number; y: number; sx: number; sy: number; rot: number; skx: number;
+  sky?: number; pivotX?: number; pivotY?: number;
+}): Mat {
   const r = o.rot * D2R;
   const c = Math.cos(r);
   const s = Math.sin(r);
-  const k = Math.tan(o.skx * D2R);
-  // T * R * Skew * S
-  const a = c * o.sx;
-  const b = s * o.sx;
-  const cc = (c * k - s) * o.sy;
-  const d = (s * k + c) * o.sy;
-  return [a, b, cc, d, o.x, o.y];
+  const kx = Math.tan(o.skx * D2R);
+  const ky = Math.tan((o.sky ?? 0) * D2R);
+  // T(x,y) * R * SkewX * SkewY * S * T(-pivot) — pivot defaults to (0,0),
+  // which reproduces the legacy centre-based geometry exactly.
+  const px = o.pivotX ?? 0;
+  const py = o.pivotY ?? 0;
+  // Linear part: R * SkewX * SkewY * S, where SkewX*SkewY = [[1+kx*ky, kx],[ky, 1]]
+  const q00 = 1 + kx * ky;
+  const q01 = kx;
+  const q10 = ky;
+  const q11 = 1;
+  const a00 = (c * q00 - s * q10) * o.sx;
+  const a10 = (s * q00 + c * q10) * o.sx;
+  const a01 = (c * q01 - s * q11) * o.sy;
+  const a11 = (s * q01 + c * q11) * o.sy;
+  const tx = o.x - (a00 * px + a01 * py);
+  const ty = o.y - (a10 * px + a11 * py);
+  return [a00, a10, a01, a11, tx, ty];
 }
 
 // ---------- text measuring ----------

@@ -14,6 +14,7 @@ import {
   nextAdjacent, removeFrames, resolveLayer, sortKeys, timelineLength,
 } from "./engine/timeline";
 import { registerImage, registerSound, getSound } from "./engine/assets";
+import { worldToBoneSpace } from "./engine/rig";
 
 export { beginGesture, endGesture, undo, redo };
 const clone = <T,>(v: T): T => structuredClone(v);
@@ -72,14 +73,27 @@ export function deselect() {
 // ------------------------------------------------------------------ object editing
 export function editObjects(label: string, ids: string[], fn: (o: Obj) => void) {
   if (!ids.length) return;
-  const f = getState().frame;
+  const st = getState();
+  const f = st.frame;
+  const rig = st.doc.rig;
   mutateLayers(label, (layers) => {
     for (const l of layers) {
       if (l.type === "audio") continue;
       const res = resolveLayer(l, f);
       if (!res || !res.objs.some((o) => ids.includes(o.id))) continue;
       const kf = editableKeyframe(l, f);
-      for (const o of kf.objs) if (ids.includes(o.id)) fn(o);
+      for (const o of kf.objs) {
+        if (!ids.includes(o.id)) continue;
+        fn(o);
+        // Bone-bound objects are authored in bone space; the edit callbacks work
+        // with the bound (world) values shown on stage, so convert back here.
+        if (o.boneId && rig) {
+          const w = worldToBoneSpace(o, rig, f);
+          o.x = w.x;
+          o.y = w.y;
+          o.rot = w.rot;
+        }
+      }
     }
   });
 }
@@ -469,7 +483,7 @@ export function swapSymbol(newId: string) {
 export function setActiveLayer(id: string) {
   set({ activeLayerId: id });
 }
-export function addLayer(type: LayerType = "normal") {
+export function addLayer(type: LayerType = (getState().doc.meta?.defaultLayerType ?? "normal")) {
   const s = getState();
   let newId = "";
   mutateLayers("New Layer", (layers) => {

@@ -11,6 +11,17 @@ const __dirname = path.dirname(__filename);
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), viteSingleFile()],
+  // The sandbox serves the dev server through a proxied preview host, so accept
+  // *.e2b.app origins/hosts as well as localhost.
+  server: {
+    host: "0.0.0.0",
+    allowedHosts: [".e2b.app", "localhost"],
+    cors: true,
+  },
+  preview: {
+    host: "0.0.0.0",
+    allowedHosts: [".e2b.app", "localhost"],
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),

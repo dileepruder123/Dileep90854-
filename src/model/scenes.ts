@@ -17,7 +17,13 @@ export function normalizeScenes(doc: Doc): Doc {
     const layers = Array.isArray(item.layers) && item.layers.length
       ? structuredClone(item.layers)
       : [mkLayer("Layer 1", "normal", 1)];
-    scenes.push({ id, name, layers });
+    scenes.push({
+      id, name, layers,
+      bg: typeof item.bg === "string" ? item.bg : undefined,
+      fps: typeof item.fps === "number" ? item.fps : undefined,
+      camera: item.camera && typeof item.camera === "object" ? structuredClone(item.camera) : undefined,
+      transition: item.transition === "fade" || item.transition === "cut" ? item.transition : undefined,
+    });
   }
 
   if (!scenes.length) {

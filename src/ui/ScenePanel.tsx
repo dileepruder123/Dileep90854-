@@ -6,6 +6,7 @@ import {
   activateScene, addScene, deleteScene, duplicateScene,
   moveScene, renameScene, toast, useStore,
 } from "../store";
+import { SceneSettings } from "./ProPanels";
 
 function ActionButton({
   title,
@@ -86,7 +87,7 @@ export default function ScenePanel() {
       )}
 
       <div className="min-h-0 flex-1 space-y-1 overflow-auto p-2">
-        {scenes.map((scene, index) => {
+        {scenes.map((scene) => {
           const active = scene.id === activeSceneId;
           return (
             <button
@@ -106,6 +107,8 @@ export default function ScenePanel() {
           );
         })}
       </div>
+
+      <SceneSettings />
 
       <div className="flex items-center justify-between border-t border-ink-700 px-2 py-2">
         <span className="truncate text-[10px] text-ink-500">

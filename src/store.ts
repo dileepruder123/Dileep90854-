@@ -4,6 +4,8 @@ import { demoDoc, makeDoc, mkLayer, uid } from "./model/factory";
 import type { Scene } from "./model/types";
 import { normalizeScenes, syncActiveScene } from "./model/scenes";
 import { resolveLayer, timelineLength } from "./engine/timeline";
+import { applyRigToObjs } from "./engine/rig";
+import { getPrefs } from "./prefs";
 
 export type ToolId =
   | "select" | "subselect" | "transform" | "lasso" | "pen" | "pencil" | "brush" | "line" | "rect" | "oval"
@@ -37,7 +39,9 @@ export interface Workspace {
   showTools: boolean;
   showPanel2: boolean;
   tab1: "properties" | "library";
-  tab2: "color" | "swatches" | "align" | "transform" | "history" | "scenes";
+  tab2:
+    | "color" | "swatches" | "align" | "transform" | "history" | "scenes"
+    | "motion" | "rig" | "camera" | "frames" | "filters" | "scripts" | "trace" | "a11y";
 }
 
 export const WORKSPACES: Record<string, Workspace> = {
@@ -46,6 +50,9 @@ export const WORKSPACES: Record<string, Workspace> = {
   Designer: { timelineH: 150, rightW: 320, showTimeline: true, showRight: true, showTools: true, showPanel2: true, tab1: "properties", tab2: "color" },
   Classic: { timelineH: 260, rightW: 270, showTimeline: true, showRight: true, showTools: true, showPanel2: false, tab1: "library", tab2: "color" },
   "Stage Only": { timelineH: 200, rightW: 280, showTimeline: false, showRight: false, showTools: true, showPanel2: false, tab1: "properties", tab2: "color" },
+  "Character Rigging": { timelineH: 250, rightW: 320, showTimeline: true, showRight: true, showTools: true, showPanel2: true, tab1: "properties", tab2: "rig" },
+  "Motion Graphics": { timelineH: 340, rightW: 300, showTimeline: true, showRight: true, showTools: true, showPanel2: true, tab1: "library", tab2: "motion" },
+  Audio: { timelineH: 300, rightW: 280, showTimeline: true, showRight: true, showTools: true, showPanel2: true, tab1: "properties", tab2: "scenes" },
 };
 
 export interface S {
@@ -73,7 +80,13 @@ export interface S {
   onion: { on: boolean; before: number; after: number; outline: boolean };
   view: { zoom: number; ox: number; oy: number };
   fitTick: number;
-  show: { rulers: boolean; grid: boolean; guides: boolean; snapGrid: boolean; snapGuides: boolean; snapObjects: boolean };
+  show: {
+    rulers: boolean; grid: boolean; guides: boolean;
+    snapGrid: boolean; snapGuides: boolean; snapObjects: boolean;
+    camera: boolean; bones: boolean; safe: boolean;
+  };
+  boneId: string | null; // selected rig bone
+  onionMode: "all" | "selected"; // onion skin scope
   ws: Workspace;
   wsName: string;
   modal: string | null;
@@ -111,7 +124,7 @@ function initial(): S {
       radius: 0, sides: 5, star: true, depth: 50, inner: 0, brushSize: 18, brushMode: "fluid",
       smooth: "smooth", eraserMode: "objects", eraserSize: 14,
     },
-    fill: "#4f80ff",
+    fill: getPrefs().defaultFill,
     stroke: "#1b1b1f",
     sw: 3,
     colorTarget: "fill",
@@ -122,12 +135,14 @@ function initial(): S {
     editStack: [],
     editFrames: [],
     playing: false,
-    loop: true,
-    mute: false,
-    onion: { on: false, before: 2, after: 2, outline: false },
+    loop: getPrefs().loopOnOpen,
+    mute: getPrefs().muteOnOpen,
+    onion: { on: getPrefs().onionOn, before: 2, after: 2, outline: false },
     view: { zoom: 1, ox: 0, oy: 0 },
     fitTick: 0,
-    show: { rulers: true, grid: false, guides: true, snapGrid: false, snapGuides: true, snapObjects: true },
+    show: { rulers: true, grid: false, guides: true, snapGrid: false, snapGuides: true, snapObjects: true, camera: false, bones: true, safe: false },
+    boneId: null,
+    onionMode: "all",
     ws: loadJSON<Workspace>("anistudio:ws", WORKSPACES.Essentials),
     wsName: "Essentials",
     modal: null,
@@ -139,7 +154,7 @@ function initial(): S {
     shortcuts: loadJSON<Record<string, string>>("anistudio:shortcuts", {}),
     editingText: null,
     version: 0,
-    tlZoom: 14,
+    tlZoom: getPrefs().timelineZoom,
   };
 }
 
@@ -179,7 +194,8 @@ export function endGesture(label?: string) {
 function pushHist(d: Doc, label: string) {
   const h = state.hist.slice(0, state.histIdx + 1);
   h.push({ doc: d, label });
-  while (h.length > 300) h.shift();
+  const cap = Math.max(20, getPrefs().maxUndo);
+  while (h.length > cap) h.shift();
   set({ doc: d, hist: h, histIdx: h.length - 1 });
 }
 export function mutate(label: string, fn: (d: Doc) => void) {
@@ -435,7 +451,8 @@ export function resolvedAll(s: S = state): Placed[] {
     if (layer.type === "audio") continue;
     const r = resolveLayer(layer, s.frame);
     if (!r) continue;
-    for (let i = r.objs.length - 1; i >= 0; i--) res.push({ layer, kf: r.kf, obj: r.objs[i] });
+    const bound = applyRigToObjs(r.objs, s.doc.rig, s.frame);
+    for (let i = bound.length - 1; i >= 0; i--) res.push({ layer, kf: r.kf, obj: bound[i] });
   }
   rcache = { doc: s.doc, frame: s.frame, stack: s.editStack, res };
   return res;

@@ -1,7 +1,11 @@
 import * as A from "./actions";
-import { curLength, getState, set, toast, WORKSPACES, type ToolId } from "./store";
+import { curLength, getState, mutate, set, toast, WORKSPACES, type ToolId } from "./store";
 import { loadDocument } from "./store";
-import { parseProject, saveProjectFile } from "./io/project";
+import {
+  backupProjectFile, exportSceneFile, freshSceneIds, parseProject, parseScene, saveAsProjectFile,
+  saveCopyProjectFile, saveProjectFile,
+} from "./io/project";
+import * as P from "./advanced";
 
 export interface Cmd {
   id: string;
@@ -54,6 +58,53 @@ export const togglePlay = () => {
   set({ playing: !s.playing });
 };
 
+function openTab(tab: "motion" | "rig" | "camera" | "frames" | "filters" | "scripts" | "trace" | "a11y") {
+  set((s) => ({ ws: { ...s.ws, showRight: true, showPanel2: true, tab2: tab } }));
+}
+
+function saveAs() {
+  const s = getState();
+  const name = window.prompt("Save project as", s.doc.name);
+  if (name === null) return;
+  const clean = name.trim();
+  if (!clean) return;
+  const doc = { ...s.doc, name: clean };
+  set({ doc });
+  saveAsProjectFile(doc, clean);
+  set({ savedDoc: getState().doc });
+  toast(`Saved as ${clean}`);
+}
+
+function exportActiveScene() {
+  const s = getState();
+  const scene = s.doc.scenes?.find((sc) => sc.id === s.doc.activeSceneId) ?? s.doc.scenes?.[0];
+  if (!scene) {
+    toast("No scene to export.");
+    return;
+  }
+  exportSceneFile(scene);
+  toast(`Exported scene “${scene.name}”`);
+}
+
+async function importSceneFile(f: File) {
+  try {
+    const scene = freshSceneIds(parseScene(await f.text()));
+    const d = getState().doc;
+    if (!d.scenes) return;
+    mutate("Import Scene", (doc) => {
+      doc.scenes = [...(doc.scenes ?? []), { ...scene, name: `${scene.name} (imported)` }];
+    });
+    toast(`Imported scene “${scene.name}”`);
+  } catch (e) {
+    toast((e as Error).message);
+  }
+}
+
+function keyAllProps() {
+  for (const t of P.propTracks()) P.setPropKey(t.prop);
+  toast("Keyed all visible properties at the playhead.");
+}
+
 export const COMMANDS: Cmd[] = [
   // File
   { id: "file.start", label: "New / Start Screen…", cat: "File", key: "Ctrl+N", run: () => set({ screen: "start", playing: false }) },
@@ -63,6 +114,13 @@ export const COMMANDS: Cmd[] = [
   { id: "file.import", label: "Import to Stage…", cat: "File", key: "Ctrl+R", run: () => pickFile("image/*,audio/*", importFile, true) },
   { id: "file.importLib", label: "Import to Library…", cat: "File", run: () => pickFile("image/*,audio/*", (f) => (f.type.startsWith("audio/") ? void A.importAudio(f, false) : void A.importImage(f, false)), true) },
   { id: "file.docSettings", label: "Document Settings…", cat: "File", key: "Ctrl+J", run: () => set({ modal: "docSettings" }) },
+  { id: "file.saveAs", label: "Save As…", cat: "File", key: "Ctrl+Shift+S", run: saveAs },
+  { id: "file.saveCopy", label: "Save a Copy…", cat: "File", run: () => { saveCopyProjectFile(getState().doc); toast("Copy downloaded"); } },
+  { id: "file.history", label: "Version History…", cat: "File", run: () => set({ modal: "history" }) },
+  { id: "file.validate", label: "Validate Project…", cat: "File", run: () => set({ modal: "validate" }) },
+  { id: "file.backup", label: "Download Backup", cat: "File", run: () => { backupProjectFile(getState().doc); toast("Backup downloaded"); } },
+  { id: "file.importScene", label: "Import Scene…", cat: "File", run: () => pickFile(".scene,.json,application/json", (f) => void importSceneFile(f)) },
+  { id: "file.exportScene", label: "Export Active Scene…", cat: "File", run: exportActiveScene },
   // Edit
   { id: "edit.undo", label: "Undo", cat: "Edit", key: "Ctrl+Z", run: A.undo },
   { id: "edit.redo", label: "Redo", cat: "Edit", key: "Ctrl+Y", alt: ["Ctrl+Shift+Z"], run: A.redo },
@@ -75,6 +133,7 @@ export const COMMANDS: Cmd[] = [
   { id: "edit.selectAll", label: "Select All", cat: "Edit", key: "Ctrl+A", run: A.selectAll },
   { id: "edit.deselect", label: "Deselect All", cat: "Edit", key: "Ctrl+Shift+A", run: A.deselect },
   { id: "edit.shortcuts", label: "Keyboard Shortcuts…", cat: "Edit", key: "Ctrl+Alt+K", run: () => set({ modal: "shortcuts" }) },
+  { id: "edit.prefs", label: "Preferences…", cat: "Edit", key: "Ctrl+,", run: () => set({ modal: "prefs" }) },
   { id: "nudge.left", label: "Nudge Left", cat: "Edit", key: "ArrowLeft", run: () => A.nudge(-1, 0) },
   { id: "nudge.right", label: "Nudge Right", cat: "Edit", key: "ArrowRight", run: () => A.nudge(1, 0) },
   { id: "nudge.up", label: "Nudge Up", cat: "Edit", key: "ArrowUp", run: () => A.nudge(0, -1) },
@@ -95,6 +154,8 @@ export const COMMANDS: Cmd[] = [
   // Insert / timeline
   { id: "ins.newSymbol", label: "New Symbol…", cat: "Insert", key: "Ctrl+F8", run: () => set({ modal: "newSymbol" }) },
   { id: "ins.layer", label: "New Layer", cat: "Timeline", key: "Ctrl+Shift+N", run: () => A.addLayer("normal") },
+  { id: "ins.camera", label: "New Camera Layer", cat: "Timeline", run: () => void P.ensureCameraLayer() },
+  { id: "ins.bone", label: "Add Bone", cat: "Character", run: P.addRootBone },
   { id: "ins.audioLayer", label: "New Audio Layer", cat: "Timeline", run: () => A.addLayer("audio") },
   { id: "tl.frame", label: "Insert Frame", cat: "Timeline", key: "F5", run: A.insertFrame },
   { id: "tl.removeFrame", label: "Remove Frames", cat: "Timeline", key: "Shift+F5", run: A.removeFrame },
@@ -103,12 +164,15 @@ export const COMMANDS: Cmd[] = [
   { id: "tl.clearKey", label: "Clear Keyframe", cat: "Timeline", key: "Shift+F6", run: A.clearKey },
   { id: "tl.motion", label: "Create Motion Tween", cat: "Timeline", run: () => A.addTween("motion") },
   { id: "tl.shape", label: "Create Shape Tween", cat: "Timeline", run: () => A.addTween("shape") },
+  { id: "tl.classic", label: "Create Classic Tween", cat: "Timeline", run: P.addClassicTween },
   { id: "tl.removeTween", label: "Remove Tween", cat: "Timeline", run: A.removeTween },
+  { id: "tl.propKey", label: "Key Selected Property Values", cat: "Timeline", run: keyAllProps },
   { id: "tl.copyFrames", label: "Copy Frames", cat: "Timeline", key: "Ctrl+Alt+C", run: () => A.copyFrames(false) },
   { id: "tl.cutFrames", label: "Cut Frames", cat: "Timeline", key: "Ctrl+Alt+X", run: () => A.copyFrames(true) },
   { id: "tl.pasteFrames", label: "Paste Frames", cat: "Timeline", key: "Ctrl+Alt+V", run: A.pasteFrames },
   { id: "tl.onion", label: "Onion Skin", cat: "Timeline", key: "Alt+O", run: () => set((s) => ({ onion: { ...s.onion, on: !s.onion.on } })) },
   { id: "tl.onionOutline", label: "Onion Skin Outlines", cat: "Timeline", run: () => set((s) => ({ onion: { ...s.onion, outline: !s.onion.outline } })) },
+  { id: "tl.onionScope", label: "Onion Skin: Selected Layers Only", cat: "Timeline", run: () => set((s) => ({ onionMode: s.onionMode === "selected" ? "all" : "selected" })) },
   // Control
   { id: "ctl.play", label: "Play / Pause", cat: "Control", key: "Enter", run: togglePlay },
   { id: "ctl.prev", label: "Previous Frame", cat: "Control", key: ",", run: () => A.stepFrame(-1) },
@@ -130,6 +194,9 @@ export const COMMANDS: Cmd[] = [
   { id: "view.snapGuides", label: "Snap to Guides", cat: "View", run: toggleShow("snapGuides") },
   { id: "view.snapObjects", label: "Snap to Objects", cat: "View", run: toggleShow("snapObjects") },
   { id: "view.clearGuides", label: "Clear Guides", cat: "View", run: A.clearGuides },
+  { id: "view.camera", label: "Camera Frame", cat: "View", run: toggleShow("camera") },
+  { id: "view.bones", label: "Skeleton Overlay", cat: "View", run: toggleShow("bones") },
+  { id: "view.safe", label: "Safe Areas", cat: "View", run: toggleShow("safe") },
   // Window
   { id: "win.timeline", label: "Timeline", cat: "Window", key: "Ctrl+Alt+T", run: togglePanel("showTimeline") },
   { id: "win.right", label: "Side Panels", cat: "Window", run: togglePanel("showRight") },
@@ -137,6 +204,14 @@ export const COMMANDS: Cmd[] = [
   { id: "win.panel2", label: "Color / History Panel", cat: "Window", run: togglePanel("showPanel2") },
   { id: "win.library", label: "Library", cat: "Window", key: "Ctrl+L", run: () => set((s) => ({ ws: { ...s.ws, showRight: true, tab1: "library" } })) },
   { id: "win.properties", label: "Properties", cat: "Window", key: "Ctrl+F3", run: () => set((s) => ({ ws: { ...s.ws, showRight: true, tab1: "properties" } })) },
+  { id: "win.motion", label: "Motion Editor", cat: "Window", run: () => openTab("motion") },
+  { id: "win.rig", label: "Rigging", cat: "Window", run: () => openTab("rig") },
+  { id: "win.camera", label: "Camera", cat: "Window", run: () => openTab("camera") },
+  { id: "win.frames", label: "Frame Picker", cat: "Window", run: () => openTab("frames") },
+  { id: "win.filters", label: "Filters", cat: "Window", run: () => openTab("filters") },
+  { id: "win.scripts", label: "Scripts", cat: "Window", run: () => openTab("scripts") },
+  { id: "win.trace", label: "Image Trace", cat: "Window", run: () => openTab("trace") },
+  { id: "win.a11y", label: "Accessibility", cat: "Window", run: () => openTab("a11y") },
   { id: "help.about", label: "About Animation Studio", cat: "Help", run: () => set({ modal: "about" }) },
   // Tools
   tool("select", "Selection Tool", "V"),

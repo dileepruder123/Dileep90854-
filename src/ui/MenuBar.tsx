@@ -20,6 +20,7 @@ export default function MenuBar() {
   const ws = useStore((s) => s.ws);
   const wsName = useStore((s) => s.wsName);
   const onion = useStore((s) => s.onion);
+  const onionScope = useStore((s) => s.onionMode);
   const loop = useStore((s) => s.loop);
   const mute = useStore((s) => s.mute);
   const overrides = useStore((s) => s.shortcuts);
@@ -48,28 +49,30 @@ export default function MenuBar() {
   const SEP: MI = { sep: true };
   const menus: Record<string, MI[]> = {
     File: [
-      c("file.start"), c("file.open"), c("file.save"), SEP,
-      c("file.import"), c("file.importLib"), SEP,
+      c("file.start"), c("file.open"), c("file.save"), c("file.saveAs"), c("file.saveCopy"), SEP,
+      c("file.import"), c("file.importLib"), c("file.importScene"), c("file.exportScene"), SEP,
       c("file.export"), c("ctl.test"), SEP,
-      c("file.docSettings"),
+      c("file.docSettings"), c("file.history"), c("file.validate"), c("file.backup"),
     ],
     Edit: [
       c("edit.undo", { disabled: histIdx <= 0 }), c("edit.redo", { disabled: histIdx >= histLen - 1 }), SEP,
       c("edit.cut", { disabled: !hasSel }), c("edit.copy", { disabled: !hasSel }), c("edit.paste", { disabled: !hasClip }), c("edit.pasteInPlace", { disabled: !hasClip }),
       c("edit.duplicate", { disabled: !hasSel }), c("edit.delete", { disabled: !hasSel }), SEP,
-      c("edit.selectAll"), c("edit.deselect"), SEP, c("edit.shortcuts"),
+      c("edit.selectAll"), c("edit.deselect"), SEP, c("edit.shortcuts"), c("edit.prefs"),
     ],
     View: [
       c("view.zoomIn"), c("view.zoomOut"), c("view.100"), c("view.fit"), SEP,
       c("view.rulers", { checked: show.rulers }), c("view.grid", { checked: show.grid }), c("view.guides", { checked: show.guides }), SEP,
       c("view.snapGrid", { checked: show.snapGrid }), c("view.snapGuides", { checked: show.snapGuides }), c("view.snapObjects", { checked: show.snapObjects }), SEP,
+      c("view.camera", { checked: show.camera }), c("view.bones", { checked: show.bones }), c("view.safe", { checked: show.safe }), SEP,
       c("view.clearGuides"),
     ],
     Insert: [
       c("ins.newSymbol"), c("mod.convert"), SEP,
       c("ins.layer"), c("ins.audioLayer"), SEP,
       c("tl.frame"), c("tl.key"), c("tl.blank"), SEP,
-      c("tl.motion"), c("tl.shape"), c("tl.removeTween"),
+      c("tl.motion"), c("tl.classic"), c("tl.shape"), c("tl.propKey"), c("tl.removeTween"), SEP,
+      c("ins.camera"), c("ins.bone"),
     ],
     Modify: [
       c("mod.convert"), c("mod.breakApart"), SEP,
@@ -80,12 +83,15 @@ export default function MenuBar() {
     Control: [
       c("ctl.play"), c("ctl.first"), c("ctl.prev"), c("ctl.next"), c("ctl.last"), SEP,
       c("ctl.loop", { checked: loop }), c("ctl.mute", { checked: mute }), SEP,
-      c("tl.onion", { checked: onion.on }), c("tl.onionOutline", { checked: onion.outline }), SEP,
+      c("tl.onion", { checked: onion.on }), c("tl.onionOutline", { checked: onion.outline }),
+      c("tl.onionScope", { checked: onionScope === "selected" }), SEP,
       c("ctl.test"),
     ],
     Window: [
       c("win.timeline", { checked: ws.showTimeline }), c("win.tools", { checked: ws.showTools }), c("win.right", { checked: ws.showRight }), c("win.panel2", { checked: ws.showPanel2 }), SEP,
       c("win.properties"), c("win.library"), SEP,
+      c("win.motion"), c("win.rig"), c("win.camera"), c("win.frames"), SEP,
+      c("win.filters"), c("win.scripts"), c("win.trace"), c("win.a11y"), SEP,
       ...WORKSPACE_NAMES.map((n) => ({ label: `Workspace: ${n}`, checked: wsName === n, onClick: () => applyWorkspace(n) })),
     ],
     Help: [c("edit.shortcuts"), c("help.about")],

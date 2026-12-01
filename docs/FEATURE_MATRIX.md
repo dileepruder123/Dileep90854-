@@ -1,0 +1,143 @@
+# Animation Studio — Feature Parity Matrix
+
+> **Status update (build 2).** Rows marked “→ Phase N” below describe the *audited
+> baseline*. Since that audit the following moved to **Complete** and are covered by
+> `npm test`: document model v2 + migration/validation/missing-asset scan, Save As /
+> Save a copy / version history / backup, scene bg-fps-camera-transition, Classic Tween,
+> property keyframes + Motion Editor, motion presets, bone/FK/CCD-IK rigging with poses,
+> camera layer + camera keyframes, filter stack + 17 blend modes, frame/object/document
+> scripts (isolated runner), accessibility metadata, Image Trace, sprite-sheet export,
+> Vector HTML5 publishing, preferences, rigging/motion/audio workspaces.
+> See `docs/ROADMAP.md` → “Implementation progress (build 2)” for the full list and the
+> remaining gaps (boolean/merge shapes, Asset Warp, lip-sync, WebGL/3D, video import,
+> MP4, panel docking).
+
+_Original audit follows._
+
+Source audit of `src/` (9,034 LOC, React 19 + TS + Vite, Canvas 2D).
+Status key: **Complete** = works end-to-end (saved, rendered, exported).
+**Partial** = works but missing advertised sub-features. **UI-only** = control exists, no engine.
+**Missing** = not present. **External** = needs a library/codec/service not in the repo.
+
+## A. Document / project / scenes
+| Feature | Status | Evidence |
+|---|---|---|
+| New / Open / Save (.anistudio JSON) | Complete | `io/project.ts`, `commands.ts` |
+| Save As / Save a copy | Missing → **Phase 1** | only `saveProjectFile` exists |
+| Import / Export project | Partial | open + save only; no scene/project export |
+| Recent projects | Complete | `getRecents()` + StartScreen |
+| Autosave + recovery | Complete | `writeRecovery()` debounced in `App.tsx` |
+| Version history / backup / restore | Missing → **Phase 1** | — |
+| Project validation / migration | Missing → **Phase 1** | `parseProject` checks shape only |
+| Missing-asset detection / relink | Missing → **Phase 1** | — |
+| Native format v1 + migration path | Partial | `Doc.v: 1`, no migrator |
+| .fla / XFL / SWF / ActionScript | External (correctly absent) | never faked; see About modal |
+| Document settings (name/W/H/fps/bg) | Partial | `Modals.tsx DocSettings` — no units/resolution/transparent/orientation/playback/defaults |
+| Presets (9) | Partial | `factory.ts PRESETS` — add ad/edu/presentation/social templates |
+| Scenes: create/rename/duplicate/delete/reorder/switch | Complete | `store.ts` scene ops + `ScenePanel.tsx` |
+| Scenes: copy/paste/import/export/preview | Missing → **Phase 1** | — |
+| Scene-specific bg / fps / camera | Missing → **Phase 1** | `Scene` has only id/name/layers |
+
+## B. Stage / rendering
+| Feature | Status | Evidence |
+|---|---|---|
+| Zoom / pan / hand / fit / 100% | Complete | `Stage.tsx`, `actions.fitView/setZoom` |
+| Rulers / guides (drag) / grid / snap (grid+guides+objects) / smart snap lines | Complete | `Stage.tsx` snap engine |
+| Selection bbox + scale/rotate handles, node editing, motion-path editing | Complete | `Stage.tsx` drag modes |
+| Fit selection / center stage / guide lock / snap-to-pixels toggle | Missing → **Phase 2** | — |
+| Safe areas / camera viewport / outline & wireframe view | Missing → **Phase 5** | outline exists per-layer only |
+| Vector/raster/text/bitmap/symbol/nested/mask/gradient/motion-path/onion render | Complete | `engine/render.ts` |
+| Filters (blur, drop-shadow, glow, tint, brightness) | Partial | `filterString()` — no contrast/saturate/hue stack, no inner/bevel |
+| Blend modes | Missing → **Phase 5** | no `globalCompositeOperation` use |
+| WebGL target | UI-only (label) | `Doc.target: "webgl"` reuses Canvas — **must not be advertised as WebGL** |
+| Offscreen pool / caching | Partial | canvas pool in `render.ts`; no layer cache / workers |
+
+## C. Drawing / tools
+| Feature | Status | Evidence |
+|---|---|---|
+| Select / subselect / transform / lasso / pen / pencil / brush / line / rect / oval / star / text / bucket / ink / eyedropper / eraser / hand / zoom | Complete | `Toolbar.tsx`, `Stage.tsx` |
+| Polygon lasso / gradient transform / object+bitmap selection | Missing | — |
+| Invert / select-similar / by-type/color / lock / hide / isolate / group / paste-attributes | Missing → **Phase 2** | copy/paste/duplicate/arrange/align/distribute/flip exist |
+| Rounded-rect corner radius, oval arc/inner, star sides/depth | Complete | `RectObj.r`, `OvalObj.a0/a1/inner`, `StarObj` |
+| Polyline / polygon / spiral / arc / donut as tools | Partial | only via star/oval params; no dedicated tools |
+| Object Drawing vs Merge Drawing | Partial | all shapes are independent objects (= Object Drawing). Merge + boolean ops (union/subtract/intersect) = **External** (needs polygon-boolean lib, e.g. martinez/paper.js) — not faked |
+| Brush: size/mode/smoothing/stabilisation | Partial | `ToolOpts.brushSize/brushMode/smooth` — no taper/angle/texture/presets |
+| Path simplify / smooth | Partial | `geometry.simplify/smoothNodes` exist but no UI action |
+| Color: HSV pad + RGBA + hex + alpha + swatches + gradient editor | Complete | `Panels.tsx` |
+| Bitmap/pattern fill, stroke dash/cap/join/miter/variable-width | Missing → **Phase 2** | stroke is color+width only |
+| Bucket gap-closing / ink-bottle style | Partial | bucket/ink exist, no gap modes |
+
+## D. Text
+| Feature | Status | Evidence |
+|---|---|---|
+| Static/dynamic/input text, font/size/bold/italic/color/align/letter-spacing/line-height | Complete | `TextObj`, `Properties.tsx` |
+| Underline/strikethrough, vertical align, kerning, paragraph, area text, text-on-path | Missing → **Phase 6** | — |
+| Dynamic/input advanced (instance name, max chars, password, border) | Partial | `ttype` only |
+| Font management / embedding / text-to-vector | Missing | `breakApart` covers symbol instances, not text |
+
+## E. Timeline / layers / animation
+| Feature | Status | Evidence |
+|---|---|---|
+| Layers, keyframes, insert/clear/copy/cut/paste frames, labels, frame actions (stop/play/goto) | Complete | `engine/timeline.ts`, `Timeline.tsx` |
+| Frame comments / markers / work-area / reverse / distribute / convert | Missing → **Phase 3** | — |
+| Onion skin (before/after/outline) | Complete | `renderOnion` |
+| Layer types: normal/guide/mask/masked/audio | Complete | `LayerType` |
+| Layer types: folder/camera/script/pose/reference, opacity, blend, parent-child | Missing → **Phase 5** | — |
+| Motion Tween (pos/scale/rot/skew/alpha/color/fx, ease, bezier editor, rotate cw/ccw×turns, motion path + orient) | Complete | `lerpObj`, `BezierEditor` |
+| Classic Tween as distinct kind | Missing → **Phase 3** | motion tween covers the math; add explicit kind |
+| Shape Tween | Partial | works only when node counts match (`lerpNodes` bails otherwise) — needs topology warning |
+| Property keyframes (per-property) | Missing → **Phase 3** | keyframes are all-or-nothing per object |
+| Motion Editor / graph editor | Partial | bezier ease editor only; no per-property curves |
+| Motion presets | Missing → **Phase 3** | — |
+| Frame Picker | Missing → **Phase 3** | graphic `loop/first` exists, no picker UI |
+
+## F. Rigging / camera / 3D
+| Feature | Status | Evidence |
+|---|---|---|
+| Bone tool, FK/IK, constraints, poses | Missing → **Phase 4** | — |
+| Asset Warp / Puppet Warp | Missing → **Phase 4** | — |
+| Auto lip-sync | Missing → **Phase 4** | audio waveform exists (`assets.ts` peaks) |
+| Camera tool / layer / keyframes | Missing → **Phase 5** | — |
+| 3D transforms / 360° VR | External | needs WebGL framework; not faked |
+
+## G. Symbols / library / effects
+| Feature | Status | Evidence |
+|---|---|---|
+| Graphic/MovieClip/Button, convert/edit-in-place/nested/duplicate/rename/swap/type-change, instance loop/first/onClick | Complete | `actions.ts` symbol ops, `render.ts symbolFrame` |
+| Library search/preview/usage-count/rename/delete | Complete | `Library.tsx` |
+| Library folders / dependencies / relink / asset-library export | Missing → **Phase 6** | — |
+| Filter stack (reorder/disable/duplicate) | Missing → **Phase 5** | single implicit filter set per object |
+| Blend modes | Missing → **Phase 5** | — |
+
+## H. Audio / video / scripting / import / export
+| Feature | Status | Evidence |
+|---|---|---|
+| Audio import (browser-decodable), waveform, clips (start/sync/loop/volume), playback, WebM mux | Complete | `assets.ts`, `audio.ts`, `Timeline Waveform` |
+| Audio trim/split/fade/pan/mute/solo/envelope | Missing → **Phase 6** | — |
+| Video import/editing | Missing | no `<video>` pipeline |
+| JS scripting (editor/events/isolated runtime) | Missing → **Phase 7** | only predefined `onClick` + frame actions |
+| ActionScript / JSFL / SWF | External (correctly absent) | — |
+| Import PNG/JPG/GIF/BMP/WebP/SVG + audio, drag-drop, paste | Complete | `commands.importFile`, `App.tsx` drop handler |
+| PSD/AI/EPS, image sequences, animated-GIF frames | Missing → **Phase 6** | GIF import takes first frame only |
+| Image Trace (bitmap→vector) | Missing → **Phase 6** | — |
+| Export PNG/JPG/SVG/GIF/WebM/PNG+SVG sequences/baked HTML5 player | Complete | `io/exporters.ts` (HTML5 is honestly labelled baked) |
+| Sprite sheet / atlas, editable HTML5, MP4, batch, profiles | Missing → **Phase 8** | MP4 needs WebCodecs/FFmpeg — **External**, WebM fallback stays |
+
+## I. Workspace / UX
+| Feature | Status | Evidence |
+|---|---|---|
+| Workspaces (Essentials/Animator/Designer/Classic/Stage Only), resizable panels, persisted layout | Complete | `store.WORKSPACES`, `App.tsx` resizers |
+| Custom shortcuts (rebind + persist) | Complete | `commands.ts`, Shortcuts modal |
+| Shortcut search/conflict/import/export | Partial | modal lists commands; no conflict detection |
+| Preferences panel | Missing → **Phase 9** | — |
+| Accessibility panel | Missing → **Phase 9** | — |
+| Tests | Missing → **Phase 10** | no test runner in `package.json` |
+
+## What this build (Phase 1 + high-value slices) adds
+Project v2 + migration/validation/missing-assets, Save As/Copy, scene import/export,
+expanded doc settings + presets, Classic Tween, property keyframes, motion presets,
+Frame Picker, blend modes, filter stack, stroke styles, camera, bone/IK rig,
+Image Trace, JS scripting (isolated), sprite-sheet + editable HTML5 export,
+Preferences + Accessibility panels, new workspaces, and a node:test suite.
+Boolean merge ops, WebGL, 3D/VR, SWF/ActionScript, MP4, PSD/AI stay **External**
+and are labelled as such in-app — never faked.

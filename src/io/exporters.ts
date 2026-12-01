@@ -1,7 +1,10 @@
-import type { Doc, Fill, Layer, Obj, OvalObj, PathNode } from "../model/types";
-import { renderFrameToCanvas, buildItems, symbolFrame } from "../engine/render";
+import type { Doc, Fill, Layer, Obj, OvalObj, PathNode, StrokeStyle } from "../model/types";
+import { renderFrameToCanvas, buildItems, symbolFrame, filterString, BLEND_MAP } from "../engine/render";
 import { resolveLayer, timelineLength } from "../engine/timeline";
-import { localBounds, measureText, objMatrix, shapeToNodes, type Rect } from "../engine/geometry";
+import { localBounds, measureText, objMatrix, shapeToNodes, mul, IDENT, fontString, type Mat, type Rect } from "../engine/geometry";
+import { RUNTIME_JS } from "./runtime";
+import { cameraAt, cameraAnimated } from "../engine/camera";
+import { cameraMatrix as cameraMatrixFor } from "../engine/render";
 import { parseColor } from "../engine/color";
 import { getImageData, getSound, audioCtx } from "../engine/assets";
 import { makeZip } from "./zip";
@@ -22,7 +25,10 @@ export function docLength(doc: Doc) {
 }
 
 export async function exportPNG(doc: Doc, frame: number, scale: number, transparent: boolean, jpg = false, quality = 0.92) {
-  const c = renderFrameToCanvas(doc, frame, scale, { transparent: transparent && !jpg });
+  const c = renderFrameToCanvas(doc, frame, scale, {
+    transparent: transparent && !jpg,
+    camera: cameraAnimated(doc) ? cameraAt(doc, frame) : null,
+  });
   const blob = await canvasBlob(c, jpg ? "image/jpeg" : "image/png", quality);
   if (blob.size < 50) throw new Error("Rendered image is empty");
   downloadBlob(blob, `${safeName(doc.name)}_${String(frame + 1).padStart(4, "0")}.${jpg ? "jpg" : "png"}`);
@@ -40,7 +46,10 @@ export async function exportSequence(
     const name = `${safeName(doc.name)}_${String(f + 1).padStart(4, "0")}.${fmt}`;
     if (fmt === "svg") files.push({ name, data: new TextEncoder().encode(frameToSVG(doc, f)) });
     else {
-      const c = renderFrameToCanvas(doc, f, scale, { transparent: transparent && fmt === "png" });
+      const c = renderFrameToCanvas(doc, f, scale, {
+      transparent: transparent && fmt === "png",
+      camera: cameraAnimated(doc) ? cameraAt(doc, f) : null,
+    });
       const b = await canvasBlob(c, fmt === "png" ? "image/png" : "image/jpeg", 0.92);
       files.push({ name, data: new Uint8Array(await b.arrayBuffer()) });
     }
@@ -59,7 +68,7 @@ export async function exportGIF(doc: Doc, from: number, to: number, scale: numbe
   let h = 0;
   for (let f = from; f <= to; f++) {
     if (tok.cancelled) throw new Error("Cancelled");
-    const c = renderFrameToCanvas(doc, f, scale);
+    const c = renderFrameToCanvas(doc, f, scale, { camera: cameraAnimated(doc) ? cameraAt(doc, f) : null });
     w = c.width;
     h = c.height;
     frames.push(c.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, w, h).data);
@@ -132,7 +141,7 @@ export async function exportWebM(doc: Doc, from: number, to: number, scale: numb
   try {
     for (let f = from; f <= to; f++) {
       if (tok.cancelled) throw new Error("Cancelled");
-      renderFrameToCanvas(doc, f, scale, { canvas });
+      renderFrameToCanvas(doc, f, scale, { canvas, camera: cameraAnimated(doc) ? cameraAt(doc, f) : null });
       const wait = t0 + ((f - from + 1) * 1000) / doc.fps - performance.now();
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       onP((f - from + 1) / n, `Recording ${f - from + 1} / ${n} (real-time)`);
@@ -155,7 +164,7 @@ export async function exportHTML5(doc: Doc, from: number, to: number, scale: num
   const n = to - from + 1;
   for (let f = from; f <= to; f++) {
     if (tok.cancelled) throw new Error("Cancelled");
-    const c = renderFrameToCanvas(doc, f, scale);
+    const c = renderFrameToCanvas(doc, f, scale, { camera: cameraAnimated(doc) ? cameraAt(doc, f) : null });
     frames.push(c.toDataURL("image/jpeg", quality));
     onP((f - from + 1) / n, `Baking frame ${f - from + 1} / ${n}`);
     await tick();
@@ -285,7 +294,14 @@ export function frameToSVG(doc: Doc, frame: number): string {
     } else {
       const { d, evenodd } = shapeD(o);
       const b = localBounds(o, doc);
-      inner = `<path d="${d}" ${paint(o.fill, b, "fill")} ${evenodd ? 'fill-rule="evenodd"' : ""} ${o.stroke && o.sw > 0 ? `${paint(o.stroke, b, "stroke")} stroke-width="${num(o.sw)}" stroke-linejoin="round" stroke-linecap="round"` : ""}/>`;
+      const st = o.strokeStyle;
+      const strokeAttrs = o.stroke && o.sw > 0
+        ? `${paint(o.stroke, b, "stroke")} stroke-width="${num(o.sw)}"` +
+          ` stroke-linejoin="${st?.join ?? "round"}" stroke-linecap="${st?.cap ?? "round"}"` +
+          (st?.join === "miter" && typeof st.miter === "number" ? ` stroke-miterlimit="${num(st.miter)}"` : "") +
+          (st?.dash && st.dash.length ? ` stroke-dasharray="${st.dash.map(num).join(" ")}"` : "")
+        : "";
+      inner = `<path d="${d}" ${paint(o.fill, b, "fill")} ${evenodd ? 'fill-rule="evenodd"' : ""} ${strokeAttrs}/>`;
     }
     const m = objMatrix(o);
     let attrs = `transform="matrix(${m.map(num).join(" ")})"`;
@@ -347,7 +363,14 @@ export function frameToSVG(doc: Doc, frame: number): string {
     return out;
   };
 
-  const body = layersSVG(doc.layers, frame, 0);
+  const bodyRaw = layersSVG(doc.layers, frame, 0);
+  // Camera pass: keep the SVG in sync with the canvas renderer when the document
+  // animates a camera layer.
+  const cam = cameraAnimated(doc) ? cameraAt(doc, frame) : null;
+  const camM = cam ? cameraMatrixFor(cam, doc.w, doc.h) : null;
+  const body = camM
+    ? `<g transform="matrix(${camM.map(num).join(" ")})">${bodyRaw}</g>`
+    : bodyRaw;
   const [r, g, b] = parseColor(doc.bg);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${doc.w}" height="${doc.h}" viewBox="0 0 ${doc.w} ${doc.h}"><defs>${defs.join("")}</defs><rect width="${doc.w}" height="${doc.h}" fill="rgb(${r},${g},${b})"/>${body}</svg>`;
 }
@@ -359,4 +382,553 @@ export function exportSVG(doc: Doc, frame: number) {
   const blob = new Blob([svg], { type: "image/svg+xml" });
   downloadBlob(blob, `${safeName(doc.name)}_${String(frame + 1).padStart(4, "0")}.svg`);
   return blob.size;
+}
+
+// ------------------------------------------------------------- sprite sheet
+export interface SpriteSheetOptions {
+  padding?: number; // gutter in px (default 2)
+  powerOfTwo?: boolean; // pad the atlas to the next power-of-two size
+}
+
+/**
+ * Pack frames into a single texture atlas + JSON metadata (ZIP).
+ * The atlas is a real PNG; `sheet.json` follows the widely used
+ * frame/sourceSize/duration layout so engines can consume it directly.
+ */
+export async function exportSpriteSheet(
+  doc: Doc, from: number, to: number, scale: number, opts: SpriteSheetOptions,
+  onP: Progress, tok: Token,
+) {
+  const frames: HTMLCanvasElement[] = [];
+  const n = to - from + 1;
+  for (let f = from; f <= to; f++) {
+    if (tok.cancelled) throw new Error("Cancelled");
+    frames.push(renderFrameToCanvas(doc, f, scale, { camera: cameraAnimated(doc) ? cameraAt(doc, f) : null }));
+    onP(((f - from + 1) / n) * 0.75, `Rendering cell ${f - from + 1} / ${n}`);
+    await tick();
+  }
+  const pad = Math.max(0, opts.padding ?? 2);
+  const cellW = frames[0].width;
+  const cellH = frames[0].height;
+  const cols = Math.min(n, Math.max(1, Math.ceil(Math.sqrt(n))));
+  const rows = Math.ceil(n / cols);
+  let sheetW = cols * cellW + pad * (cols + 1);
+  let sheetH = rows * cellH + pad * (rows + 1);
+  if (opts.powerOfTwo) {
+    const pot = (v: number) => 2 ** Math.ceil(Math.log2(Math.max(1, v)));
+    sheetW = pot(sheetW);
+    sheetH = pot(sheetH);
+  }
+  if (sheetW * sheetH > 16384 * 16384) throw new Error("Sprite sheet would exceed the maximum canvas size — export fewer frames or a smaller scale.");
+  const atlas = document.createElement("canvas");
+  atlas.width = sheetW;
+  atlas.height = sheetH;
+  const actx = atlas.getContext("2d");
+  if (!actx) throw new Error("Canvas 2D context unavailable");
+  const metaFrames = frames.map((c, i) => {
+    const cx = pad + (i % cols) * (cellW + pad);
+    const cy = pad + Math.floor(i / cols) * (cellH + pad);
+    actx.drawImage(c, cx, cy);
+    const label = `${safeName(doc.name)}_${String(from + i + 1).padStart(4, "0")}`;
+    return {
+      filename: `${label}.png`,
+      frame: { x: cx, y: cy, w: cellW, h: cellH },
+      rotated: false,
+      trimmed: false,
+      spriteSourceSize: { x: 0, y: 0, w: cellW, h: cellH },
+      sourceSize: { w: cellW, h: cellH },
+      duration: Math.round(1000 / doc.fps),
+    };
+  });
+  const blob = await canvasBlob(atlas, "image/png");
+  const meta = {
+    frames: Object.fromEntries(metaFrames.map((m) => [m.filename, m])),
+    meta: {
+      app: "Animation Studio",
+      version: "2",
+      image: `${safeName(doc.name)}_sheet.png`,
+      format: "RGBA8888",
+      size: { w: sheetW, h: sheetH },
+      scale: scale.toFixed(4),
+      frameRate: doc.fps,
+      columns: cols,
+      rows,
+      padding: pad,
+      frameCount: n,
+    },
+  };
+  const manifest = {
+    name: safeName(doc.name),
+    fps: doc.fps,
+    from,
+    to,
+    scale,
+    cell: { w: cellW, h: cellH },
+    grid: { columns: cols, rows, padding: pad },
+    frames: metaFrames,
+  };
+  const readme = `Animation Studio sprite sheet\n\nsheet.png      ${sheetW} x ${sheetH} px atlas (${cols} x ${rows} cells of ${cellW} x ${cellH})\n` +
+    `sheet.json     TexturePacker-style frames/meta\nmanifest.json  Simple grid layout for custom runtimes\n\n` +
+    `Frames: ${from + 1}..${to + 1} at ${doc.fps} fps, scale ${scale}.\n`;
+  const zip = makeZip([
+    { name: "sheet.png", data: new Uint8Array(await blob.arrayBuffer()) },
+    { name: "sheet.json", data: new TextEncoder().encode(JSON.stringify(meta, null, 2)) },
+    { name: "manifest.json", data: new TextEncoder().encode(JSON.stringify(manifest, null, 2)) },
+    { name: "README.txt", data: new TextEncoder().encode(readme) },
+  ]);
+  onP(1, "Done");
+  downloadBlob(zip, `${safeName(doc.name)}_spritesheet.zip`);
+  return { size: zip.size, count: n, width: sheetW, height: sheetH };
+}
+
+// ------------------------------------------------- vector (editable) display list
+export interface VecPaint {
+  c?: string;
+  g?: { type: "linear" | "radial"; x: number; y: number; r: number; angle: number; stops: { o: number; c: string }[] };
+}
+export interface VecPrim {
+  k: "path" | "text" | "img" | "group";
+  m: Mat;
+  a?: number;
+  b?: GlobalCompositeOperation;
+  f?: string;
+  name?: string;
+  box?: [number, number, number, number];
+  d?: string;
+  fill?: VecPaint | null;
+  stroke?: VecPaint | null;
+  sw?: number;
+  ss?: StrokeStyle;
+  ev?: boolean;
+  t?: {
+    lines: string[]; x: number; y: number; font: string; color: string;
+    size: number; lh: number; ls: number; align: CanvasTextAlign; ul?: boolean; st?: boolean;
+  };
+  src?: string;
+  w?: number;
+  h?: number;
+  clip?: { d: string; m: Mat; ev?: boolean }[];
+  items?: VecPrim[];
+}
+export interface VecInteraction {
+  name: string;
+  action: string;
+  script?: string;
+}
+export interface VecFrameData {
+  prims: VecPrim[];
+  actions: VecInteraction[];
+  frameAction?: { action: string; script?: string; label?: string };
+}
+
+function vecPaint(f: Fill, b: Rect): VecPaint | null {
+  if (!f) return null;
+  if (typeof f === "string") return { c: f };
+  const cx = b.x + b.w / 2;
+  const cy = b.y + b.h / 2;
+  const stops = [...f.stops].sort((p, q) => p.o - q.o).map((s) => ({ o: s.o, c: s.c }));
+  if (f.type === "linear") {
+    const a = (f.angle * Math.PI) / 180;
+    const half = (Math.abs(Math.cos(a)) * b.w + Math.abs(Math.sin(a)) * b.h) / 2 || 1;
+    return { g: { type: "linear", x: cx, y: cy, r: half, angle: f.angle, stops } };
+  }
+  return { g: { type: "radial", x: cx, y: cy, r: Math.max(b.w, b.h) / 2 || 1, angle: 0, stops } };
+}
+
+/**
+ * Flatten one frame into a resolution-independent display list: every shape is
+ * a vector path with its absolute matrix, every bitmap references an exported
+ * asset file, symbols are expanded to their current frame. Used by the Vector
+ * HTML5 exporter so published output re-renders vectors instead of baked pixels.
+ */
+export function flattenFrame(
+  doc: Doc, frame: number,
+  assetName: (assetId: string) => string | null,
+): VecFrameData {
+  const actions: VecInteraction[] = [];
+  let frameAction: VecFrameData["frameAction"];
+
+  const clipPath = (o: Obj): string | null => {
+    if (o.kind === "text" || o.kind === "symbol" || o.kind === "bitmap") {
+      const b = localBounds(o, doc);
+      return `M${b.x} ${b.y} h${b.w} v${b.h} h${-b.w} Z`;
+    }
+    return shapeD(o).d || null;
+  };
+
+  const objPrims = (o: Obj, m: Mat, kfStart: number, depth: number): VecPrim[] => {
+    if (o.alpha <= 0 || depth > 8) return [];
+    const M = mul(m, objMatrix(o));
+    const name = o.instanceName || undefined;
+    if (o.kind === "symbol") {
+      const sym = doc.symbols[o.symbolId];
+      if (!sym) return [];
+      if (name && o.onClick) actions.push({ name, action: o.onClick });
+      const len = timelineLength(sym.layers);
+      const lf = symbolFrame(o, sym.type, len, kfStart, frame, { doc, live: true, clock: frame, editor: false });
+      const items = layerPrims(sym.layers, lf, depth + 1, M);
+      if (!items.length) return [];
+      const prim: VecPrim = { k: "group", m: IDENT, items };
+      if (o.alpha < 0.999) prim.a = o.alpha;
+      if (o.blend && o.blend !== "normal") prim.b = BLEND_MAP[o.blend];
+      if (name) {
+        const b = localBounds(o, doc);
+        prim.name = name;
+        prim.box = [b.x, b.y, b.w, b.h];
+      }
+      const f = hasFilter(o);
+      if (f) prim.f = f;
+      return [prim];
+    }
+    if (o.kind === "text") {
+      const mt = measureText(o);
+      const align: CanvasTextAlign = o.align;
+      const x = o.align === "left" ? -mt.w / 2 : o.align === "center" ? 0 : mt.w / 2;
+      const valign = o.valign ?? "top";
+      const yOff = valign === "middle"
+        ? -mt.h / 2 + (mt.h - o.size * o.lh) / 2
+        : valign === "bottom" ? -mt.h / 2 + (mt.h - o.size * o.lh) : -mt.h / 2;
+      const prim: VecPrim = {
+        k: "text",
+        m: M,
+        t: {
+          lines: mt.lines, x, y: yOff, font: fontString(o), color: o.color,
+          size: o.size, lh: o.lh, ls: o.ls, align, ul: o.underline, st: o.strike,
+        },
+      };
+      decorate(prim, o);
+      return [prim];
+    }
+    if (o.kind === "bitmap") {
+      const src = assetName(o.assetId);
+      if (!src) return [];
+      const prim: VecPrim = { k: "img", m: M, src, w: o.w, h: o.h };
+      decorate(prim, o);
+      return [prim];
+    }
+    const { d, evenodd } = shapeD(o);
+    const b = localBounds(o, doc);
+    const prim: VecPrim = { k: "path", m: M, d, ev: evenodd };
+    const fill = vecPaint(o.fill, b);
+    if (fill) prim.fill = fill;
+    if (o.stroke && o.sw > 0) {
+      prim.stroke = { c: o.stroke };
+      prim.sw = o.sw;
+      if (o.strokeStyle) prim.ss = o.strokeStyle;
+    }
+    decorate(prim, o);
+    return [prim];
+  };
+
+  const decorate = (prim: VecPrim, o: Obj) => {
+    if (o.alpha < 0.999) prim.a = o.alpha;
+    if (o.blend && o.blend !== "normal") prim.b = BLEND_MAP[o.blend];
+    if (o.instanceName) {
+      const b = localBounds(o, doc);
+      prim.name = o.instanceName;
+      prim.box = [b.x, b.y, b.w, b.h];
+    }
+    const f = hasFilter(o);
+    if (f) prim.f = f;
+  };
+
+  const hasFilter = (o: Obj): string | null => {
+    const need = o.blur > 0 || o.shBlur > 0 || o.shDist > 0 || o.glow > 0 ||
+      o.bright !== 0 || (o.filters?.some((f) => f.on) ?? false);
+    if (!need) return null;
+    const f = filterString(o, 1);
+    return f === "none" ? null : f;
+  };
+
+  const layerPrims = (layers: Layer[], f: number, depth: number, m: Mat): VecPrim[] => {
+    const out: VecPrim[] = [];
+    const items = buildItems(layers);
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.layer) out.push(...oneLayer(it.layer, f, depth, m));
+      else if (it.mask) {
+        const masked = [...(it.masked ?? [])].reverse().flatMap((l) => oneLayer(l, f, depth, m));
+        const mr = it.mask.visible ? resolveLayer(it.mask, f) : null;
+        const clips = (mr?.objs ?? [])
+          .map((o) => {
+            const d = clipPath(o);
+            return d ? { d, m: mul(m, objMatrix(o)), ev: o.kind === "oval" } : null;
+          })
+          .filter((c): c is { d: string; m: Mat; ev: boolean } => !!c);
+        if (!clips.length) out.push(...masked);
+        else out.push({ k: "group", m: IDENT, clip: clips, items: masked });
+      }
+    }
+    return out;
+  };
+
+  const oneLayer = (l: Layer, f: number, depth: number, m: Mat): VecPrim[] => {
+    if (!l.visible || l.type === "audio" || l.type === "guide" || l.type === "camera" || l.type === "script" || l.type === "pose" || l.type === "folder") return [];
+    const r = resolveLayer(l, f);
+    if (!r) return [];
+    if (depth === 0) {
+      const kf = l.keys.find((k) => k.start === f);
+      if (kf) {
+        if (kf.label && !frameAction?.label) frameAction = { ...(frameAction ?? { action: "" }), label: kf.label };
+        if (kf.action || kf.script) frameAction = { action: kf.action, script: kf.script, label: kf.label || frameAction?.label };
+      }
+    }
+    const prims = r.objs.flatMap((o) => objPrims(o, m, r.kf.start, depth));
+    if (!prims.length) return [];
+    const opacity = l.opacity ?? 1;
+    const blend = l.blend ?? "normal";
+    if (opacity >= 1 && blend === "normal") return prims;
+    const g: VecPrim = { k: "group", m: IDENT, items: prims };
+    if (opacity < 1) g.a = opacity;
+    if (blend !== "normal") g.b = BLEND_MAP[blend];
+    return [g];
+  };
+
+  const prims = layerPrims(doc.layers, frame, 0, IDENT);
+  return { prims, actions, frameAction };
+}
+
+const HTML_PAGE = (title: string) => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title}</title>
+<style>
+  html,body{margin:0;height:100%;background:#111114;color:#e7e7ea;font:14px system-ui,sans-serif}
+  #wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;box-sizing:border-box}
+  #holder{flex:1;width:100%;display:flex;align-items:center;justify-content:center;min-height:0}
+  canvas{display:block;box-shadow:0 12px 48px #0009;background:#0000}
+  #bar{display:flex;gap:8px;align-items:center;opacity:.85;font-size:12px}
+  button{background:#26262c;color:#e7e7ea;border:1px solid #3a3a44;border-radius:6px;padding:5px 12px;cursor:pointer}
+  button:hover{background:#32323a}
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="holder">
+    <canvas id="stage" role="img" aria-label="${title}" tabindex="0"></canvas>
+    <div id="a11y-alt" class="sr-only" aria-live="polite"></div>
+  </div>
+  <div id="bar"><button id="toggle">Pause</button><span id="pos">0 / 0</span><span>Vector HTML5 output · Animation Studio</span></div>
+</div>
+<script src="animation.js"></script>
+<script src="runtime.js"></script>
+<script>
+  (function(){
+    var btn=document.getElementById('toggle'),pos=document.getElementById('pos');
+    var playing=true;
+    btn.addEventListener('click',function(){
+      playing=!playing;
+      if(playing) window.ANISTUDIO.play(); else window.ANISTUDIO.stop();
+      btn.textContent=playing?'Pause':'Play';
+    });
+    var alt=document.getElementById('a11y-alt');
+    if(alt&&window.ANISTUDIO_DATA.a11y&&window.ANISTUDIO_DATA.a11y.length){
+      var list=document.createElement('ul');
+      window.ANISTUDIO_DATA.a11y.forEach(function(item){
+        var li=document.createElement('li');
+        li.textContent=item.description?(item.name+': '+item.description):item.name;
+        list.appendChild(li);
+      });
+      alt.appendChild(list);
+    }
+    window.ANISTUDIO_DATA.onFrame=function(f){
+      pos.textContent=(f+1)+' / '+window.ANISTUDIO_DATA.total;
+    };
+  })();
+</script>
+</body>
+</html>`;
+
+/**
+ * Vector HTML5 export: genuine, editable-on-stage vector output.
+ *
+ * Emits a self-contained bundle (`index.html`, `animation.js`, `runtime.js`,
+ * `assets/`, `README.txt`) that redraws paths/gradients/text/images every frame
+ * from a display list — no baked bitmaps — and supports frame actions, button
+ * clicks and audio playback.
+ *
+ * Scope note (documented in the generated README): the document model itself is
+ * not shipped, so the result is *not* a timeline-editable CreateJS project;
+ * it is a vector, script-capable animation player.
+ */
+export async function exportVectorHTML5(
+  doc: Doc, from: number, to: number, scale: number, opts: { loop?: boolean; transparent?: boolean; autoplay?: boolean },
+  onP: Progress, tok: Token,
+) {
+  const files: { name: string; data: Uint8Array }[] = [];
+  const imageAssets: Record<string, string> = {};
+  const audioFiles: Record<string, string> = {};
+
+  const dataUrl = (src: string): { bytes: Uint8Array; ext: string } | null => {
+    const m = /^data:([^;,]+);base64,(.*)$/.exec(src);
+    if (!m) return null;
+    const bin = atob(m[2]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const ext = m[1].includes("png") ? "png"
+      : m[1].includes("jpeg") ? "jpg"
+        : m[1].includes("gif") ? "gif"
+          : m[1].includes("webp") ? "webp"
+            : m[1].includes("svg") ? "svg"
+              : m[1].includes("wav") ? "wav"
+                : m[1].includes("mpeg") ? "mp3"
+                  : m[1].includes("ogg") ? "ogg"
+                    : "bin";
+    return { bytes, ext };
+  };
+
+  const assetName = (assetId: string): string | null => {
+    if (imageAssets[assetId]) return imageAssets[assetId];
+    const data = getImageData(assetId);
+    if (!data) return null;
+    const parsed = dataUrl(data);
+    if (!parsed) return null;
+    const name = `assets/image-${Object.keys(imageAssets).length + 1}.${parsed.ext}`;
+    files.push({ name, data: parsed.bytes });
+    imageAssets[assetId] = name;
+    return name;
+  };
+
+  const lists: VecFrameData[] = [];
+  const frameRefs: number[] = [];
+  const n = to - from + 1;
+  for (let f = from; f <= to; f++) {
+    if (tok.cancelled) throw new Error("Cancelled");
+    const list = flattenFrame(doc, f, assetName);
+    const json = JSON.stringify(list);
+    const existing = lists.findIndex((l) => JSON.stringify(l) === json);
+    if (existing >= 0) frameRefs.push(existing);
+    else {
+      lists.push(list);
+      frameRefs.push(lists.length - 1);
+    }
+    onP(((f - from + 1) / n) * 0.7, `Compiling frame ${f - from + 1} / ${n}`);
+    await tick();
+  }
+
+  // Audio clips live on audio layers; publish the referenced sound files.
+  const audio: Record<string, unknown>[] = [];
+  for (const l of doc.layers) {
+    if (l.type !== "audio" || !l.visible) continue;
+    for (const c of l.clips) {
+      const snd = getSound(c.soundId);
+      if (!snd) continue;
+      let rel = audioFiles[c.soundId];
+      if (!rel) {
+        const parsed = dataUrl(snd.data);
+        if (!parsed) continue;
+        rel = `assets/sound-${Object.keys(audioFiles).length + 1}.${parsed.ext}`;
+        files.push({ name: rel, data: parsed.bytes });
+        audioFiles[c.soundId] = rel;
+      }
+      audio.push({
+        name: snd.name,
+        src: rel,
+        start: c.start - from,
+        inPoint: c.inPoint ?? 0,
+        outPoint: c.outPoint ?? snd.duration,
+        volume: c.volume,
+        pan: c.pan ?? 0,
+        loop: c.loop,
+        muted: !!c.muted,
+        fadeIn: c.fadeIn ?? 0,
+        fadeOut: c.fadeOut ?? 0,
+      });
+    }
+  }
+  // Accessibility: every described object becomes a text alternative entry.
+  const a11y: { name: string; description: string }[] = [];
+  const seenA11y = new Set<string>();
+  for (const layer of doc.layers) {
+    for (const kf of layer.keys) {
+      for (const o of kf.objs) {
+        const meta = o.a11y;
+        if (!meta || meta.hidden) continue;
+        const label = (meta.label || o.instanceName || o.name || "").trim();
+        const desc = (meta.description || "").trim();
+        if (!label && !desc) continue;
+        const key = `${label}|${desc}`;
+        if (seenA11y.has(key)) continue;
+        seenA11y.add(key);
+        a11y.push({ name: label || "graphic", description: desc });
+      }
+    }
+  }
+
+  onP(0.8, "Writing runtime…");
+  await tick();
+
+  const data = {
+    app: "Animation Studio",
+    name: doc.name,
+    w: Math.round(doc.w * scale),
+    h: Math.round(doc.h * scale),
+    fps: doc.fps,
+    bg: doc.bg,
+    transparent: !!opts.transparent,
+    loop: opts.loop !== false,
+    autoplay: opts.autoplay !== false,
+    total: n,
+    from,
+    lists,
+    frames: frameRefs,
+    actions: lists.map((l) => l.actions),
+    audio,
+    a11y,
+    assets: { images: imageAssets },
+  };
+  // Scale display lists so exported width/height honour the export scale.
+  if (scale !== 1) {
+    const S = [scale, 0, 0, scale, 0, 0] as Mat;
+    const scalePrim = (p: VecPrim) => {
+      p.m = mul(S, p.m);
+      if (p.clip) p.clip.forEach((c) => (c.m = mul(S, c.m)));
+      if (p.items) p.items.forEach(scalePrim);
+    };
+    for (const l of lists) {
+      l.prims.forEach(scalePrim);
+      l.actions.forEach(() => undefined);
+    }
+  }
+
+  files.push({
+    name: "animation.js",
+    data: new TextEncoder().encode(
+      `/* Generated by Animation Studio — vector display lists + timeline metadata */\nwindow.ANISTUDIO_DATA = ${JSON.stringify(data)};\n`,
+    ),
+  });
+  files.push({ name: "runtime.js", data: new TextEncoder().encode(RUNTIME_JS) });
+  files.push({ name: "index.html", data: new TextEncoder().encode(HTML_PAGE(doc.name.replace(/</g, ""))) });
+  files.push({
+    name: "README.txt",
+    data: new TextEncoder().encode(
+      [
+        `${doc.name} — Vector HTML5 export`,
+        "",
+        "Files:",
+        "  index.html    player page (open directly in a browser, no server needed)",
+        "  animation.js  generated display lists, frame actions and audio metadata",
+        "  runtime.js    standalone Canvas 2D runtime (paths, gradients, text, images, audio)",
+        "  assets/       bitmaps and audio referenced by animation.js",
+        "",
+        `Frames ${from + 1}..${to + 1} at ${doc.fps} fps, scale ${scale}, loop ${opts.loop !== false ? "on" : "off"}.`,
+        "",
+        "This output draws real vector paths each frame (no baked bitmaps).",
+        "It is NOT a timeline-editable CreateJS/FLA project: to keep editing,",
+        "open the original .anistudio file in Animation Studio.",
+        "",
+        "Embedding: include animation.js + runtime.js after a <canvas id=\"stage\">",
+        "inside a sized container; the runtime scales the stage responsively.",
+        "Public API: window.ANISTUDIO.play() / stop() / gotoFrame(n) / frame / vars.",
+      ].join("\n"),
+    ),
+  });
+
+  const zip = makeZip(files);
+  onP(1, "Done");
+  downloadBlob(zip, `${safeName(doc.name)}_html5.zip`);
+  return { size: zip.size, count: n, lists: lists.length };
 }

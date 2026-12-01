@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { getState, set, subscribe, useStore, isDirty, curLength, type Workspace } from "./store";
 import { eventCombo, findCmd, importFile } from "./commands";
 import { playAudioFrom, stopAudio } from "./engine/audio";
-import { clearRecovery, writeRecovery } from "./io/project";
+import { clearRecovery, pushHistory, writeRecovery } from "./io/project";
+import { getPrefs } from "./prefs";
 import MenuBar from "./ui/MenuBar";
 import Toolbar from "./ui/Toolbar";
 import Stage from "./ui/Stage";
@@ -11,6 +12,9 @@ import Properties from "./ui/Properties";
 import Library from "./ui/Library";
 import ScenePanel from "./ui/ScenePanel";
 import { AlignPanel, ColorPanel, HistoryPanel, SwatchesPanel, TransformPanel } from "./ui/Panels";
+import {
+  A11yPanel, CameraPanel, FiltersPanel, FramePickerPanel, MotionPanel, RigPanel, ScriptPanel, TracePanel,
+} from "./ui/ProPanels";
 import StartScreen from "./ui/StartScreen";
 import Modals from "./ui/Modals";
 import { ContextMenuHost, cx } from "./ui/common";
@@ -49,7 +53,7 @@ function Resizer({ dir, onDrag }: { dir: "h" | "v"; onDrag: (delta: number) => v
 
 function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: T; label: string }[]; value: T; onChange: (t: T) => void }) {
   return (
-    <div className="flex h-8 shrink-0 items-end gap-0.5 border-b border-ink-700 bg-ink-900 px-1.5">
+    <div className="flex h-8 shrink-0 items-end gap-0.5 overflow-x-auto border-b border-ink-700 bg-ink-900 px-1.5">
       {tabs.map((t) => (
         <button
           key={t.id}
@@ -74,7 +78,13 @@ function RightColumn({ ws, panel2H, setPanel2H }: { ws: Workspace; panel2H: numb
           <Resizer dir="h" onDrag={(d) => setPanel2H(Math.max(120, Math.min(560, panel2H - d)))} />
           <div className="flex shrink-0 flex-col" style={{ height: panel2H }}>
             <Tabs
-              tabs={[{ id: "color", label: "Color" }, { id: "swatches", label: "Swatches" }, { id: "align", label: "Align" }, { id: "transform", label: "Transform" }, { id: "history", label: "History" }, { id: "scenes", label: "Scenes" }]}
+              tabs={[
+                { id: "color", label: "Color" }, { id: "swatches", label: "Swatches" }, { id: "align", label: "Align" },
+                { id: "transform", label: "Transform" }, { id: "history", label: "History" }, { id: "scenes", label: "Scenes" },
+                { id: "motion", label: "Motion" }, { id: "rig", label: "Rig" }, { id: "camera", label: "Camera" },
+                { id: "frames", label: "Frames" }, { id: "filters", label: "Filters" }, { id: "scripts", label: "Scripts" },
+                { id: "trace", label: "Trace" }, { id: "a11y", label: "A11y" },
+              ]}
               value={ws.tab2}
               onChange={(t) => patch({ tab2: t })}
             />
@@ -85,6 +95,14 @@ function RightColumn({ ws, panel2H, setPanel2H }: { ws: Workspace; panel2H: numb
               {ws.tab2 === "transform" && <TransformPanel />}
               {ws.tab2 === "history" && <HistoryPanel />}
               {ws.tab2 === "scenes" && <ScenePanel />}
+              {ws.tab2 === "motion" && <MotionPanel />}
+              {ws.tab2 === "rig" && <RigPanel />}
+              {ws.tab2 === "camera" && <CameraPanel />}
+              {ws.tab2 === "frames" && <FramePickerPanel />}
+              {ws.tab2 === "filters" && <FiltersPanel />}
+              {ws.tab2 === "scripts" && <ScriptPanel />}
+              {ws.tab2 === "trace" && <TracePanel />}
+              {ws.tab2 === "a11y" && <A11yPanel />}
             </div>
           </div>
         </>
@@ -215,9 +233,11 @@ export default function App() {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         const st = getState();
-        if (st.docOpen && isDirty(st)) writeRecovery(st.doc);
-        else if (st.docOpen) clearRecovery();
-      }, 1800);
+        if (st.docOpen && isDirty(st)) {
+          writeRecovery(st.doc);
+          pushHistory(st.doc, "Autosave");
+        } else if (st.docOpen) clearRecovery();
+      }, Math.max(0.5, getPrefs().autosaveSeconds) * 1000);
     });
     const beforeUnload = (e: BeforeUnloadEvent) => {
       if (getState().docOpen && isDirty()) {

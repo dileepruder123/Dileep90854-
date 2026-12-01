@@ -1,6 +1,6 @@
 import type {
-  BaseObj, BitmapObj, Doc, Keyframe, Layer, LayerType, Obj, OvalObj, PathNode, PathObj, RectObj, StarObj,
-  SymbolType, SymObj, Sym, TextObj, Tween,
+  BaseObj, BitmapObj, Bone, CameraState, Doc, DocMeta, Keyframe, Layer, LayerType, Obj, OvalObj, PathNode, PathObj, RectObj, StarObj,
+  SymbolType, SymObj, Sym, TextObj, Tween, TweenKind,
 } from "./types";
 
 let counter = 0;
@@ -48,8 +48,28 @@ export function node(x: number, y: number, ix = 0, iy = 0, ox = 0, oy = 0): Path
   return { x, y, ix, iy, ox, oy };
 }
 
-export function mkTween(kind: "motion" | "shape", o: Partial<Tween> = {}): Tween {
+export function mkTween(kind: TweenKind, o: Partial<Tween> = {}): Tween {
   return { kind, ease: 0, bez: null, rotate: "none", turns: 1, path: null, orient: false, ...o };
+}
+
+export function mkCamera(w: number, h: number): CameraState {
+  return { x: w / 2, y: h / 2, zoom: 1, rot: 0 };
+}
+
+export function mkBone(o: Partial<Bone> = {}): Bone {
+  return {
+    id: uid("b"), name: "Bone", parentId: null, x: 0, y: 0, length: 80, angle: 0,
+    minAngle: -170, maxAngle: 170, weight: 1, ...o,
+  };
+}
+
+export function mkMeta(w: number, h: number): DocMeta {
+  const now = new Date().toISOString();
+  return {
+    units: "px", resolution: 72, transparent: false, orientation: w >= h ? "landscape" : "portrait",
+    loop: true, defaultLayerType: "normal", defaultSymbolType: "movieclip",
+    exportScale: 1, colorProfile: "sRGB", createdAt: now, modifiedAt: now, author: "",
+  };
 }
 
 export function mkKeyframe(start: number, len: number, objs: Obj[] = []): Keyframe {
@@ -88,15 +108,29 @@ export const PRESETS: Preset[] = [
   { id: "game", name: "Game Sprite", w: 512, h: 512, fps: 60, cat: "Game", desc: "Sprite sheet source" },
   { id: "banner", name: "Web Banner 728×90", w: 728, h: 90, fps: 30, cat: "Web", desc: "Leaderboard ad" },
   { id: "mpu", name: "Ad 300×250", w: 300, h: 250, fps: 30, cat: "Web", desc: "Medium rectangle ad" },
+  { id: "ad", name: "Animated Advertisement", w: 1280, h: 720, fps: 30, cat: "Ads", desc: "Product ad template" },
+  { id: "edu", name: "Educational Animation", w: 1280, h: 720, fps: 24, cat: "Education", desc: "Lesson / explainer" },
+  { id: "pres", name: "Presentation Animation", w: 1920, h: 1080, fps: 30, cat: "Education", desc: "Slides & titles" },
+  { id: "port", name: "Social Portrait", w: 1080, h: 1350, fps: 30, cat: "Social", desc: "Portrait feed post" },
+  { id: "story", name: "Social Story", w: 1080, h: 1920, fps: 30, cat: "Social", desc: "Full-screen story" },
+  { id: "sprite", name: "Sprite Animation", w: 256, h: 256, fps: 12, cat: "Game", desc: "Small loop sprite" },
+  { id: "wide", name: "Cinematic Wide", w: 2560, h: 1080, fps: 24, cat: "TV", desc: "Ultrawide film" },
+  { id: "custom", name: "Custom", w: 800, h: 600, fps: 24, cat: "Web", desc: "Custom dimensions" },
 ];
 
 export function makeDoc(o: { name?: string; w?: number; h?: number; fps?: number; bg?: string } = {}): Doc {
   const layer = mkLayer("Layer 1", "normal", 24);
+  const w = o.w ?? 1280;
+  const h = o.h ?? 720;
   return {
-    v: 1, id: uid("d"), name: o.name ?? "Untitled-1", w: o.w ?? 1280, h: o.h ?? 720, fps: o.fps ?? 24,
+    v: 2, id: uid("d"), name: o.name ?? "Untitled-1", w, h, fps: o.fps ?? 24,
     bg: o.bg ?? "#ffffff", target: "html5", layers: [layer], symbols: {}, media: {}, guides: [],
     grid: { size: 40, color: "#888888" },
     swatches: ["#000000", "#ffffff", "#ff5f56", "#ffbd2e", "#3ddc97", "#4f80ff", "#c471ed", "#e86ad0", "#2fd4e8", "#8b5a2b"],
+    meta: mkMeta(w, h),
+    camera: mkCamera(w, h),
+    rig: { bones: [], poses: [], ikTargetBoneId: null, ikTarget: { x: 0, y: 0 } },
+    scripts: {}, presets: [], exportProfiles: [], workArea: null,
   };
 }
 

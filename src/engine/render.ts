@@ -1,8 +1,9 @@
-import type { Doc, Fill, Layer, Obj, SymObj } from "../model/types";
+import type { BlendMode, CameraState, Doc, Fill, Layer, Obj, SymObj } from "../model/types";
 import { buildPath, fontString, localBounds, measureText, objMatrix, type Rect } from "./geometry";
 import { resolveLayer, timelineLength } from "./timeline";
 import { rgbaCss } from "./color";
 import { getImage } from "./assets";
+import { applyRigToObjs } from "./rig";
 
 export interface RenderOpts {
   doc: Doc;
@@ -12,6 +13,46 @@ export interface RenderOpts {
   btn?: Record<string, number>;
   forceOutline?: string | null;
   depth?: number;
+  camera?: CameraState | null; // when set, the stage is viewed through this camera
+}
+
+/** Canvas composite operations for every exposed blend mode (all genuinely supported). */
+export const BLEND_MAP: Record<BlendMode, GlobalCompositeOperation> = {
+  normal: "source-over",
+  multiply: "multiply",
+  screen: "screen",
+  overlay: "overlay",
+  darken: "darken",
+  lighten: "lighten",
+  difference: "difference",
+  add: "lighter",
+  subtract: "difference", // canvas has no subtract; difference is the closest honest mapping
+  "hard-light": "overlay",
+  "soft-light": "soft-light",
+  "color-dodge": "color-dodge",
+  "color-burn": "color-burn",
+  hue: "hue",
+  saturation: "saturation",
+  color: "color",
+  luminosity: "luminosity",
+};
+
+export const BLEND_MODES = Object.keys(BLEND_MAP) as BlendMode[];
+
+/** Camera transform: translate focal point to centre, zoom, rotate. */
+export function cameraMatrix(cam: CameraState, w: number, h: number): [number, number, number, number, number, number] {
+  const r = (-cam.rot * Math.PI) / 180;
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  const z = cam.zoom || 1;
+  // T(w/2,h/2) * R * S(z) * T(-cam.x,-cam.y)
+  const a = c * z;
+  const b = s * z;
+  const cc = -s * z;
+  const d = c * z;
+  const tx = w / 2 - (a * cam.x + cc * cam.y);
+  const ty = h / 2 - (b * cam.x + d * cam.y);
+  return [a, b, cc, d, tx, ty];
 }
 
 interface DrawInfo {
@@ -80,6 +121,7 @@ export function renderLayers(ctx: CanvasRenderingContext2D, layers: Layer[], fra
 function layerShown(l: Layer, o: RenderOpts) {
   if (!l.visible || l.type === "audio") return false;
   if (l.type === "guide" && !o.editor) return false;
+  if ((l.type === "folder" || l.type === "camera" || l.type === "script" || l.type === "pose") && !o.editor) return false;
   return true;
 }
 
@@ -89,7 +131,14 @@ function drawLayer(ctx: CanvasRenderingContext2D, l: Layer, frame: number, o: Re
   if (!r) return;
   const outline = !!o.forceOutline || (o.editor && l.outline);
   const color = o.forceOutline ?? l.color;
-  for (const ob of r.objs) drawObject(ctx, ob, { outline, color, kfStart: r.kf.start, frame }, o);
+  const opacity = l.opacity ?? 1;
+  const blend = l.blend ?? "normal";
+  ctx.save();
+  if (opacity < 1) ctx.globalAlpha *= opacity;
+  if (blend !== "normal") ctx.globalCompositeOperation = BLEND_MAP[blend];
+  const objs = applyRigToObjs(r.objs, o.doc.rig, frame);
+  for (const ob of objs) drawObject(ctx, ob, { outline, color, kfStart: r.kf.start, frame }, o);
+  ctx.restore();
 }
 
 function drawMaskGroup(ctx: CanvasRenderingContext2D, mask: Layer, masked: Layer[], frame: number, o: RenderOpts) {
@@ -127,14 +176,16 @@ function drawMaskGroup(ctx: CanvasRenderingContext2D, mask: Layer, masked: Layer
 }
 
 // ---------------------------------------------------------- objects
-function hasFx(ob: Obj) {
+export function hasFx(ob: Obj) {
+  const stack = ob.filters?.some((f) => f.on) ?? false;
   return (
-    ob.blur > 0 || ob.shBlur > 0 || ob.shDist > 0 || ob.glow > 0 || ob.tintAmt > 0 || ob.bright !== 0 ||
-    (ob.kind === "symbol" && ob.alpha < 0.999)
+    ob.blur > 0 || ob.shBlur > 0 || ob.shDist > 0 || ob.glow > 0 || ob.tintAmt > 0 || ob.bright !== 0 || stack ||
+    (ob.kind === "symbol" && ob.alpha < 0.999) ||
+    (ob.blend !== undefined && ob.blend !== "normal")
   );
 }
 
-function filterString(ob: Obj, sc: number): string {
+export function filterString(ob: Obj, sc: number): string {
   const f: string[] = [];
   if (ob.bright !== 0) f.push(`brightness(${Math.max(0, 1 + ob.bright / 100)})`);
   if (ob.blur > 0) f.push(`blur(${(ob.blur * sc).toFixed(2)}px)`);
@@ -145,6 +196,23 @@ function filterString(ob: Obj, sc: number): string {
     );
   }
   if (ob.glow > 0) f.push(`drop-shadow(0px 0px ${(ob.glow * sc).toFixed(2)}px ${rgbaCss(ob.glowColor)})`);
+  // Filter stack (v2): contrast/saturate/hue/sepia/grayscale/brightness/blur map
+  // directly to canvas filter functions. Inner glow/shadow are approximated
+  // with drop-shadow (canvas has no true inner-shadow primitive).
+  for (const fl of ob.filters ?? []) {
+    if (!fl.on) continue;
+    switch (fl.kind) {
+      case "blur": f.push(`blur(${(fl.amount * sc).toFixed(2)}px)`); break;
+      case "contrast": f.push(`contrast(${Math.max(0, 1 + fl.amount / 100)})`); break;
+      case "saturate": f.push(`saturate(${Math.max(0, 1 + fl.amount / 100)})`); break;
+      case "hue": f.push(`hue-rotate(${fl.amount}deg)`); break;
+      case "sepia": f.push(`sepia(${Math.max(0, Math.min(1, fl.amount / 100))})`); break;
+      case "grayscale": f.push(`grayscale(${Math.max(0, Math.min(1, fl.amount / 100))})`); break;
+      case "brightness": f.push(`brightness(${Math.max(0, 1 + fl.amount / 100)})`); break;
+      case "inner-glow": f.push(`drop-shadow(0px 0px ${(fl.amount * sc).toFixed(2)}px ${rgbaCss(fl.color)})`); break;
+      case "inner-shadow": f.push(`drop-shadow(0px 0px ${(fl.amount * sc).toFixed(2)}px ${rgbaCss(fl.color)})`); break;
+    }
+  }
   return f.length ? f.join(" ") : "none";
 }
 
@@ -169,6 +237,7 @@ function drawObject(ctx: CanvasRenderingContext2D, ob: Obj, info: DrawInfo, o: R
     ctx.globalAlpha *= ob.alpha;
     const sc = Math.hypot(m.a, m.b);
     ctx.filter = filterString(ob, sc);
+    if (ob.blend && ob.blend !== "normal") ctx.globalCompositeOperation = BLEND_MAP[ob.blend];
     ctx.drawImage(T.c, 0, 0);
     ctx.restore();
     release();
@@ -219,7 +288,17 @@ function drawCore(ctx: CanvasRenderingContext2D, ob: Obj, info: DrawInfo, o: Ren
       ctx.fillStyle = ob.color;
       (ctx as unknown as { letterSpacing: string }).letterSpacing = ob.ls + "px";
       const x = ob.align === "left" ? -mt.w / 2 : ob.align === "center" ? 0 : mt.w / 2;
-      mt.lines.forEach((ln, i) => ctx.fillText(ln, x, -mt.h / 2 + i * ob.size * ob.lh));
+      const valign = ob.valign ?? "top";
+      const yOff = valign === "middle" ? -mt.h / 2 + (mt.h - ob.size * ob.lh) / 2 : valign === "bottom" ? -mt.h / 2 + (mt.h - ob.size * ob.lh) : -mt.h / 2;
+      mt.lines.forEach((ln, i) => {
+        const yy = yOff + i * ob.size * ob.lh;
+        ctx.fillText(ln, x, yy);
+        if (ob.underline || ob.strike) {
+          const wLine = ctx.measureText(ln).width;
+          const lx = ob.align === "left" ? x : ob.align === "center" ? x - wLine / 2 : x - wLine;
+          ctx.fillRect(lx, yy + (ob.strike ? ob.size * 0.45 : ob.size * 0.95), wLine, Math.max(1, ob.size * 0.06));
+        }
+      });
       (ctx as unknown as { letterSpacing: string }).letterSpacing = "0px";
       break;
     }
@@ -252,9 +331,13 @@ function drawCore(ctx: CanvasRenderingContext2D, ob: Obj, info: DrawInfo, o: Ren
       if (ob.stroke && ob.sw > 0) {
         ctx.lineWidth = ob.sw;
         ctx.strokeStyle = ob.stroke;
-        ctx.lineJoin = "round";
-        ctx.lineCap = "round";
+        const ss = ob.strokeStyle;
+        ctx.lineJoin = ss?.join ?? "round";
+        ctx.lineCap = ss?.cap ?? "round";
+        if (ss?.miter) ctx.miterLimit = ss.miter;
+        if (ss?.dash?.length) ctx.setLineDash(ss.dash);
         ctx.stroke(path);
+        ctx.setLineDash([]);
       }
     }
   }
@@ -327,7 +410,7 @@ export function renderOnion(
 
 // ---------------------------------------------------------- headless frame rendering (export / thumbnails)
 export function renderFrameToCanvas(
-  doc: Doc, frame: number, scale = 1, opts: { transparent?: boolean; clock?: number; canvas?: HTMLCanvasElement } = {},
+  doc: Doc, frame: number, scale = 1, opts: { transparent?: boolean; clock?: number; canvas?: HTMLCanvasElement; camera?: CameraState | null } = {},
 ): HTMLCanvasElement {
   const c = opts.canvas ?? document.createElement("canvas");
   c.width = Math.max(1, Math.round(doc.w * scale));
@@ -340,6 +423,8 @@ export function renderFrameToCanvas(
     ctx.fillRect(0, 0, c.width, c.height);
   }
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  renderLayers(ctx, doc.layers, frame, { doc, live: true, clock: opts.clock ?? frame, editor: false });
+  const cam = opts.camera ?? null;
+  if (cam) ctx.transform(...cameraMatrix(cam, doc.w, doc.h));
+  renderLayers(ctx, doc.layers, frame, { doc, live: true, clock: opts.clock ?? frame, editor: false, camera: cam });
   return c;
 }

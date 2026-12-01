@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import { Pause, Play, RotateCcw, X } from "lucide-react";
 import { getState } from "../store";
-import { renderLayers } from "../engine/render";
+import { cameraMatrix, renderLayers } from "../engine/render";
+import { cameraAt } from "../engine/camera";
 import { keyAt, resolveLayer, timelineLength } from "../engine/timeline";
 import { hitObject } from "../engine/geometry";
 import { playAudioFrom, stopAudio } from "../engine/audio";
@@ -80,7 +81,9 @@ export default function TestMovie({ onClose }: { onClose: () => void }) {
       ctx.fillStyle = doc.bg;
       ctx.fillRect(0, 0, c.width, c.height);
       ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
-      renderLayers(ctx, doc.layers, r.frame, { doc, live: true, clock: r.clock + r.acc, editor: false, btn: r.btn });
+      const cam = cameraAt(doc, r.frame);
+      ctx.transform(...cameraMatrix(cam, doc.w, doc.h));
+      renderLayers(ctx, doc.layers, r.frame, { doc, live: true, clock: r.clock + r.acc, editor: false, btn: r.btn, camera: cam });
       if (info.current) info.current.textContent = `Frame ${r.frame + 1} / ${len()}`;
       if (playBtn.current) playBtn.current.dataset.playing = r.playing ? "1" : "0";
       raf = requestAnimationFrame(loop);

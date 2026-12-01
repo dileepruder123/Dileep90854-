@@ -1,4 +1,8 @@
 // Pure, JSON-serialisable document model. No UI or canvas state lives here.
+//
+// Document format v2 (`.anistudio`): every v2 field is OPTIONAL so v1 files
+// load unchanged and are upgraded by `model/migrate.ts`. Never put canvas
+// caches or transient editor state in here.
 
 export interface GradStop {
   o: number; // 0..1
@@ -18,6 +22,26 @@ export interface PathNode {
   iy: number;
   ox: number; // outgoing handle (relative)
   oy: number;
+}
+
+// Canvas-supported blend modes only (see engine/render.ts BLEND_MAP).
+export type BlendMode =
+  | "normal" | "multiply" | "screen" | "overlay" | "darken" | "lighten"
+  | "difference" | "add" | "subtract" | "hard-light" | "soft-light"
+  | "color-dodge" | "color-burn" | "hue" | "saturation" | "color" | "luminosity";
+
+export interface FilterDef {
+  kind: "blur" | "contrast" | "saturate" | "hue" | "sepia" | "grayscale" | "brightness" | "inner-glow" | "inner-shadow";
+  amount: number; // meaning depends on kind (px for blur/glow, % or deg otherwise)
+  color: string; // for inner-glow / inner-shadow
+  on: boolean;
+}
+
+export interface A11yMeta {
+  label: string; // accessible name
+  description: string; // alt text / description
+  hidden: boolean; // hide from assistive technology
+  tabIndex: number; // keyboard tab order (-1 = not focusable)
 }
 
 export interface BaseObj {
@@ -40,6 +64,23 @@ export interface BaseObj {
   shColor: string;
   glow: number;
   glowColor: string;
+  // --- v2 (all optional; defaults preserve v1 behaviour) ---
+  sky?: number; // skew Y, degrees (default 0)
+  pivotX?: number; // pivot offset in local coords (default 0,0 = legacy centre)
+  pivotY?: number;
+  blend?: BlendMode; // default "normal"
+  filters?: FilterDef[]; // extra filter stack (applied after legacy fx)
+  boneId?: string; // v2: bound to a rig bone (transform is authored in bone space)
+  instanceName?: string; // script-accessible instance name
+  script?: string; // object-level script (runs in Test Movie / published output)
+  a11y?: A11yMeta;
+}
+
+export interface StrokeStyle {
+  dash?: number[]; // e.g. [8,4]; empty/undefined = solid
+  cap?: "butt" | "round" | "square";
+  join?: "miter" | "round" | "bevel";
+  miter?: number;
 }
 
 export interface RectObj extends BaseObj {
@@ -50,6 +91,7 @@ export interface RectObj extends BaseObj {
   fill: Fill;
   stroke: string | null;
   sw: number;
+  strokeStyle?: StrokeStyle;
 }
 export interface OvalObj extends BaseObj {
   kind: "oval";
@@ -61,6 +103,7 @@ export interface OvalObj extends BaseObj {
   fill: Fill;
   stroke: string | null;
   sw: number;
+  strokeStyle?: StrokeStyle;
 }
 export interface StarObj extends BaseObj {
   kind: "star";
@@ -72,6 +115,7 @@ export interface StarObj extends BaseObj {
   fill: Fill;
   stroke: string | null;
   sw: number;
+  strokeStyle?: StrokeStyle;
 }
 export interface PathObj extends BaseObj {
   kind: "path";
@@ -80,6 +124,7 @@ export interface PathObj extends BaseObj {
   fill: Fill;
   stroke: string | null;
   sw: number;
+  strokeStyle?: StrokeStyle;
 }
 export interface TextObj extends BaseObj {
   kind: "text";
@@ -93,13 +138,20 @@ export interface TextObj extends BaseObj {
   ls: number;
   lh: number;
   ttype: "static" | "dynamic" | "input";
+  // --- v2 ---
+  underline?: boolean;
+  strike?: boolean;
+  valign?: "top" | "middle" | "bottom";
+  maxChars?: number; // input text (0 = unlimited)
+  password?: boolean; // input text
+  variable?: string; // dynamic/input variable name
 }
 export interface SymObj extends BaseObj {
   kind: "symbol";
   symbolId: string;
   loop: "loop" | "once" | "single";
   first: number;
-  onClick: string; // '', 'play', 'stop', 'goto:N'
+  onClick: string; // '', 'play', 'stop', 'goto:N', or 'script:<code>'
 }
 export interface BitmapObj extends BaseObj {
   kind: "bitmap";
@@ -110,8 +162,9 @@ export interface BitmapObj extends BaseObj {
 export type Obj = RectObj | OvalObj | StarObj | PathObj | TextObj | SymObj | BitmapObj;
 export type ShapeObj = RectObj | OvalObj | StarObj | PathObj;
 
+export type TweenKind = "motion" | "shape" | "classic";
 export interface Tween {
-  kind: "motion" | "shape";
+  kind: TweenKind;
   ease: number; // -100..100
   bez: number[] | null; // custom cubic-bezier [x1,y1,x2,y2]
   rotate: "none" | "cw" | "ccw";
@@ -120,6 +173,15 @@ export interface Tween {
   orient: boolean;
 }
 
+/** One property keyframe inside a keyframe span (property-level animation). */
+export interface PropKey {
+  frame: number; // absolute frame within the layer timeline
+  value: number | string;
+}
+export type PropMap = Partial<Record<string, PropKey[]>>;
+/** Per-object property tracks inside one keyframe: { objId: { prop: PropKey[] } } */
+export type PropTracks = Record<string, PropMap>;
+
 export interface Keyframe {
   id: string;
   start: number;
@@ -127,7 +189,12 @@ export interface Keyframe {
   objs: Obj[];
   tween: Tween | null;
   label: string;
-  action: string; // '', 'stop', 'play', 'goto:N'
+  action: string; // '', 'stop', 'play', 'goto:N', or 'script:<code>'
+  // --- v2 ---
+  comment?: string;
+  marker?: string; // colour tag, e.g. "#ff5f56"
+  script?: string; // frame script (runs when playhead enters this frame)
+  propKeys?: PropTracks; // per-object-id property tracks: { objId: { prop: PropKey[] } }
 }
 
 export interface AudioClip {
@@ -137,9 +204,19 @@ export interface AudioClip {
   sync: "event" | "stream";
   loop: boolean;
   volume: number;
+  // --- v2 ---
+  inPoint?: number; // seconds into source (default 0)
+  outPoint?: number; // seconds into source (default = duration)
+  fadeIn?: number; // seconds (default 0)
+  fadeOut?: number; // seconds (default 0)
+  pan?: number; // -1..1 (default 0)
+  muted?: boolean;
+  solo?: boolean;
 }
 
-export type LayerType = "normal" | "guide" | "mask" | "masked" | "audio";
+export type LayerType =
+  | "normal" | "guide" | "mask" | "masked" | "audio"
+  | "folder" | "camera" | "script" | "pose" | "reference";
 export interface Layer {
   id: string;
   name: string;
@@ -150,12 +227,30 @@ export interface Layer {
   color: string;
   keys: Keyframe[];
   clips: AudioClip[];
+  // --- v2 ---
+  opacity?: number; // 0..1 (default 1)
+  blend?: BlendMode; // default "normal"
+  parentId?: string | null; // folder parenting (folder layers group children)
+  depth?: number; // 3D ordering hint (default 0)
+  script?: string; // script-layer code (runs once on Test Movie start)
+}
+
+export interface CameraState {
+  x: number; // focal centre in stage coords
+  y: number;
+  zoom: number; // 1 = full stage
+  rot: number; // degrees
 }
 
 export interface Scene {
   id: string;
   name: string;
   layers: Layer[];
+  // --- v2 ---
+  bg?: string; // scene background (falls back to doc.bg)
+  fps?: number; // scene frame rate override (falls back to doc.fps)
+  camera?: CameraState; // scene camera (falls back to doc.camera)
+  transition?: "none" | "fade" | "cut"; // transition into this scene
 }
 
 export type SymbolType = "graphic" | "movieclip" | "button";
@@ -173,16 +268,80 @@ export interface MediaItem {
   w?: number;
   h?: number;
   duration?: number;
+  folder?: string; // library folder path (v2)
 }
 
 export interface Guide {
   id: string;
   axis: "h" | "v";
   pos: number;
+  locked?: boolean; // v2: locked guides cannot be dragged
+}
+
+export interface DocMeta {
+  units: "px" | "in" | "cm" | "mm";
+  resolution: number; // ppi (metadata; affects print/export scale hints)
+  transparent: boolean; // transparent stage background
+  orientation: "landscape" | "portrait";
+  loop: boolean; // default playback loop
+  defaultLayerType: LayerType;
+  defaultSymbolType: SymbolType;
+  exportScale: number; // default export scale
+  colorProfile: "sRGB" | "Display P3" | "Adobe RGB"; // metadata only (canvas is sRGB)
+  createdAt: string;
+  modifiedAt: string;
+  author: string;
+}
+
+export interface Bone {
+  id: string;
+  name: string;
+  parentId: string | null;
+  x: number; // joint position in rig space
+  y: number;
+  length: number;
+  angle: number; // degrees, relative to parent (FK)
+  minAngle: number; // constraint (degrees, relative)
+  maxAngle: number;
+  weight: number; // influence 0..1
+}
+
+export interface RigPose {
+  id: string;
+  name: string;
+  frame: number;
+  angles: Record<string, number>; // boneId -> angle
+}
+
+export interface Rig {
+  bones: Bone[];
+  poses: RigPose[];
+  ikTargetBoneId: string | null;
+  ikTarget: { x: number; y: number };
+}
+
+export interface MotionPreset {
+  id: string;
+  name: string;
+  category: string;
+  tween: Tween;
+  // Optional property-keyframe template applied to the selected object.
+  propKeys?: PropMap;
+}
+
+export interface ExportProfile {
+  id: string;
+  name: string;
+  format: string;
+  scale: number;
+  from: number;
+  to: number;
+  transparent: boolean;
+  quality: number;
 }
 
 export interface Doc {
-  v: 1;
+  v: number; // 1 (legacy) or 2 (current)
   id: string;
   name: string;
   w: number;
@@ -199,4 +358,12 @@ export interface Doc {
   // Optional for backward compatibility with older .anistudio documents.
   scenes?: Scene[];
   activeSceneId?: string;
+  // --- v2 ---
+  meta?: DocMeta;
+  camera?: CameraState;
+  rig?: Rig;
+  scripts?: Record<string, string>; // named document scripts
+  presets?: MotionPreset[]; // document motion presets
+  exportProfiles?: ExportProfile[];
+  workArea?: { start: number; end: number } | null;
 }

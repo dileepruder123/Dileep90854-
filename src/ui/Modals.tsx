@@ -2,13 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Keyboard, Loader2, RotateCcw, Search } from "lucide-react";
 import * as A from "../actions";
 import { getState, mutate, set, toast, useStore } from "../store";
-import { COMMANDS, comboFor, eventCombo, findCmd } from "../commands";
+import { COMMANDS, comboFor, eventCombo, findCmd, pickFile } from "../commands";
 import { Btn, ColorField, Modal, NumField, Select, cx } from "./common";
 import type { SymbolType } from "../model/types";
 import {
-  docLength, exportGIF, exportHTML5, exportPNG, exportSequence, exportSVG, exportWebM, videoSupport, type Token,
+  docLength, exportGIF, exportHTML5, exportPNG, exportSequence, exportSVG, exportSpriteSheet,
+  exportVectorHTML5, exportWebM, videoSupport, type Token,
 } from "../io/exporters";
 import TestMovie from "./TestMovie";
+import { resetPrefs, setPrefs, usePrefs } from "../prefs";
+import { listHistory, parseProject, backupProjectFile, safeName, downloadBlob } from "../io/project";
+import { missingAssets, validateDoc } from "../model/migrate";
+import { loadDocument } from "../store";
+import { Check as _Check } from "./common";
+import { Check } from "./common";
+import type { FilterDef as _FilterDef } from "../model/types";
 
 // ------------------------------------------------------------------ document settings
 function DocSettings() {
@@ -20,6 +28,14 @@ function DocSettings() {
   const [bg, setBg] = useState(d.bg);
   const [grid, setGrid] = useState(d.grid.size);
   const [target, setTarget] = useState(d.target);
+  const meta = d.meta;
+  const [units, setUnits] = useState(meta?.units ?? "px");
+  const [ppi, setPpi] = useState(meta?.resolution ?? 72);
+  const [transparentStage, setTransparentStage] = useState(meta?.transparent ?? false);
+  const [loopPlay, setLoopPlay] = useState(meta?.loop ?? true);
+  const [exportScale, setExportScale] = useState(meta?.exportScale ?? 1);
+  const [profile, setProfile] = useState(meta?.colorProfile ?? "sRGB");
+  const [author, setAuthor] = useState(meta?.author ?? "");
   const ok = w >= 16 && w <= 8192 && h >= 16 && h <= 8192 && fps >= 1 && fps <= 120 && grid >= 2;
   return (
     <Modal
@@ -40,6 +56,15 @@ function DocSettings() {
                 doc.bg = bg;
                 doc.grid.size = grid;
                 doc.target = target;
+                doc.meta = {
+                  units, resolution: Math.round(ppi), transparent: transparentStage,
+                  orientation: w >= h ? "landscape" : "portrait", loop: loopPlay,
+                  defaultLayerType: doc.meta?.defaultLayerType ?? "normal",
+                  defaultSymbolType: doc.meta?.defaultSymbolType ?? "movieclip",
+                  exportScale, colorProfile: profile,
+                  createdAt: doc.meta?.createdAt ?? new Date().toISOString(),
+                  modifiedAt: new Date().toISOString(), author,
+                };
               });
               set({ modal: null, fitTick: getState().fitTick + 1 });
             }}
@@ -67,6 +92,33 @@ function DocSettings() {
           <span className="w-12 text-[11px] text-ink-400">Target</span>
           <Select value={target} onChange={setTarget} className="flex-1" options={[{ v: "html5", l: "HTML5 Canvas" }, { v: "webgl", l: "WebGL 2D (uses the same renderer)" }, { v: "video", l: "Video / animated GIF" }]} />
         </div>
+        <div className="grid grid-cols-3 gap-3">
+          <div>
+            <span className="mb-1 block text-[11px] text-ink-400">Units</span>
+            <Select value={units} onChange={setUnits} className="w-full" options={[{ v: "px", l: "Pixels" }, { v: "in", l: "Inches" }, { v: "cm", l: "Centimetres" }, { v: "mm", l: "Millimetres" }]} />
+          </div>
+          <NumField label="PPI" value={ppi} min={36} max={600} decimals={0} onChange={setPpi} />
+          <NumField label="Export ×" value={exportScale} min={0.1} max={8} step={0.25} onChange={setExportScale} />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <span className="mb-1 block text-[11px] text-ink-400">Colour profile</span>
+            <Select value={profile} onChange={setProfile} className="w-full" options={[{ v: "sRGB", l: "sRGB" }, { v: "Display P3", l: "Display P3 (metadata)" }, { v: "Adobe RGB", l: "Adobe RGB (metadata)" }]} />
+          </div>
+          <label className="block">
+            <span className="mb-1 block text-[11px] text-ink-400">Author</span>
+            <input value={author} onChange={(e) => setAuthor(e.target.value)} onKeyDown={(e) => e.stopPropagation()} className="h-7 w-full rounded border border-ink-700 bg-ink-900 px-2 text-[12px] outline-none focus:border-accent" />
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center gap-4 rounded border border-ink-700 p-2">
+          <Check checked={transparentStage} onChange={setTransparentStage} label="Transparent stage (default for image exports)" />
+          <Check checked={loopPlay} onChange={setLoopPlay} label="Loop playback by default" />
+        </div>
+        <p className="text-[10px] leading-relaxed text-ink-500">
+          Units, PPI and colour profile are document metadata (Canvas is always sRGB); they are saved with the project and used to
+          derive metadata defaults. Transparent stage pre-selects transparency in the Export dialog. Orientation is derived from the
+          stage size.
+        </p>
         {!ok && <p className="text-[11px] text-red-300">Stage must be 16–8192 px, frame rate 1–120 fps.</p>}
       </div>
     </Modal>
@@ -141,7 +193,7 @@ function NewSymbolModal() {
 }
 
 // ------------------------------------------------------------------ export
-type Fmt = "png" | "jpg" | "svg" | "png-seq" | "svg-seq" | "gif" | "webm" | "html5";
+type Fmt = "png" | "jpg" | "svg" | "png-seq" | "svg-seq" | "gif" | "webm" | "html5" | "vector-html5" | "spritesheet";
 const FORMATS: { id: Fmt; label: string; ext: string; note: string }[] = [
   { id: "png", label: "PNG image", ext: ".png", note: "Single frame, optional transparency." },
   { id: "jpg", label: "JPEG image", ext: ".jpg", note: "Single frame, flattened on the stage color." },
@@ -151,6 +203,8 @@ const FORMATS: { id: Fmt; label: string; ext: string; note: string }[] = [
   { id: "gif", label: "Animated GIF", ext: ".gif", note: "256-colour median-cut palette, loops forever." },
   { id: "webm", label: "Video (WebM)", ext: ".webm", note: "Recorded in real time with the browser's encoder, includes audio layers. MP4/H.264 is not available in-browser." },
   { id: "html5", label: "HTML5 player", ext: ".html", note: "Self-contained page with the animation baked to frames and a canvas player." },
+  { id: "vector-html5", label: "Vector HTML5", ext: ".zip", note: "index.html + runtime.js + assets: real vector paths, buttons and audio redrawn every frame. Not a timeline-editable CreateJS project." },
+  { id: "spritesheet", label: "Sprite sheet", ext: ".zip", note: "PNG texture atlas plus sheet.json (TexturePacker-style) and manifest.json grid metadata." },
 ];
 
 function ExportModal() {
@@ -161,8 +215,8 @@ function ExportModal() {
   const [range, setRange] = useState<"current" | "all" | "custom">("all");
   const [from, setFrom] = useState(1);
   const [to, setTo] = useState(total);
-  const [scale, setScale] = useState(1);
-  const [transparent, setTransparent] = useState(false);
+  const [scale, setScale] = useState(doc.meta?.exportScale ?? 1);
+  const [transparent, setTransparent] = useState(doc.meta?.transparent ?? false);
   const [quality, setQuality] = useState(0.85);
   const [loop, setLoop] = useState(true);
   const [audio, setAudio] = useState(true);
@@ -201,7 +255,9 @@ function ExportModal() {
       else if (fmt === "svg-seq") ({ size, count } = await exportSequence(doc, f0, f1, scale, false, "svg", onP, tok.current));
       else if (fmt === "gif") ({ size, count } = await exportGIF(doc, f0, f1, scale, onP, tok.current));
       else if (fmt === "webm") ({ size, count } = await exportWebM(doc, f0, f1, scale, audio, onP, tok.current));
-      else ({ size, count } = await exportHTML5(doc, f0, f1, scale, quality, loop, onP, tok.current));
+      else if (fmt === "html5") ({ size, count } = await exportHTML5(doc, f0, f1, scale, quality, loop, onP, tok.current));
+      else if (fmt === "vector-html5") ({ size, count } = await exportVectorHTML5(doc, f0, f1, scale, { loop, transparent, autoplay: true }, onP, tok.current));
+      else ({ size, count } = await exportSpriteSheet(doc, f0, f1, scale, { padding: 2 }, onP, tok.current));
       setProg(1);
       setResult({ ok: true, text: `Exported ${count} frame${count > 1 ? "s" : ""} · ${(size / 1024).toFixed(size > 1024 * 1024 ? 0 : 1)} KB. Check your downloads.` });
     } catch (e) {
@@ -270,7 +326,8 @@ function ExportModal() {
                 <input type="range" min={0.3} max={1} step={0.05} value={quality} onChange={(e) => setQuality(+e.target.value)} className="w-full accent-[#6d7cff]" />
               </div>
             )}
-            {fmt === "html5" && <label className="flex items-center gap-2 self-end text-[11px] text-ink-200"><input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} className="accent-[#6d7cff]" /> Loop playback</label>}
+            {(fmt === "html5" || fmt === "vector-html5") && <label className="flex items-center gap-2 self-end text-[11px] text-ink-200"><input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} className="accent-[#6d7cff]" /> Loop playback</label>}
+            {fmt === "vector-html5" && <label className="flex items-center gap-2 self-end text-[11px] text-ink-200"><input type="checkbox" checked={transparent} onChange={(e) => setTransparent(e.target.checked)} className="accent-[#6d7cff]" /> Transparent background</label>}
             {fmt === "webm" && <label className="flex items-center gap-2 self-end text-[11px] text-ink-200"><input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} className="accent-[#6d7cff]" /> Include audio layers</label>}
           </div>
           {fmt === "webm" && !vs.ok && <p className="flex items-center gap-2 rounded-lg bg-red-500/15 p-2 text-[11px] text-red-200"><AlertTriangle size={14} /> This browser has no WebM recording support. Try GIF or an image sequence.</p>}
@@ -394,8 +451,170 @@ function About() {
           ))}
         </div>
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-amber-100">
-          <b>Known limitations.</b> No .fla/.swf import/export or ActionScript; no merge-drawing (shapes are independent objects); no bone/IK rigging, 3D or virtual camera; frame actions are limited to stop / play / goto; MP4/H.264 export isn't possible in-browser (WebM, GIF, PNG/SVG sequences and an HTML5 player are provided). Canvas filters need a Chromium or Firefox browser.
+          <b>Known limitations.</b> No .fla/.swf import/export or ActionScript execution; boolean/merge shape operations are not
+          implemented (shapes stay independent objects); 3D transforms, VR/360 documents and Asset Warp solvers are not
+          implemented; MP4/H.264 cannot be encoded in-browser (WebM, GIF, PNG/SVG sequences, sprite sheets and both HTML5
+          publishers are provided); Image Trace is single-colour silhouette tracing; the vector HTML5 output is a
+          display-list player, not a timeline-editable CreateJS project. Canvas filters need a Chromium or Firefox browser.
         </div>
+      </div>
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------------ preferences
+function PrefsModal() {
+  const prefs = usePrefs((p) => p);
+  return (
+    <Modal
+      title="Preferences"
+      width={520}
+      onClose={() => set({ modal: null })}
+      footer={
+        <>
+          <Btn onClick={() => { resetPrefs(); toast("Preferences reset to defaults."); }}>Reset defaults</Btn>
+          <Btn variant="primary" onClick={() => set({ modal: null })}>Done</Btn>
+        </>
+      }
+    >
+      <div className="grid grid-cols-2 gap-4 text-[11px] text-ink-200">
+        <div className="space-y-2">
+          <div className="text-[10px] font-semibold uppercase text-ink-400">Storage & history</div>
+          <NumField label="Autosave" suffix="s" value={prefs.autosaveSeconds} min={0.5} max={60} step={0.5} onChange={(v) => setPrefs({ autosaveSeconds: v })} />
+          <NumField label="Undo levels" value={prefs.maxUndo} min={20} max={2000} decimals={0} onChange={(v) => setPrefs({ maxUndo: Math.round(v) })} />
+          <p className="text-[10px] leading-relaxed text-ink-500">
+            Autosave writes a recovery snapshot and pushes a browser-local version snapshot while the document is dirty.
+          </p>
+        </div>
+        <div className="space-y-2">
+          <div className="text-[10px] font-semibold uppercase text-ink-400">Drawing</div>
+          <ColorField label="New shape fill" value={prefs.defaultFill} onChange={(c) => setPrefs({ defaultFill: c })} />
+          <NumField label="Timeline zoom" suffix="px/frame" value={prefs.timelineZoom} min={6} max={40} decimals={0} onChange={(v) => setPrefs({ timelineZoom: Math.round(v) })} />
+          <p className="text-[10px] leading-relaxed text-ink-500">Timeline zoom applies to newly opened editors; changing it here does not move the current view.</p>
+        </div>
+        <div className="col-span-2 space-y-1.5 rounded border border-ink-700 p-2">
+          <div className="text-[10px] font-semibold uppercase text-ink-400">Startup & playback</div>
+          <Check checked={prefs.loopOnOpen} onChange={(v) => setPrefs({ loopOnOpen: v })} label="Loop playback when a document opens" />
+          <Check checked={prefs.muteOnOpen} onChange={(v) => setPrefs({ muteOnOpen: v })} label="Start muted" />
+          <Check checked={prefs.onionOn} onChange={(v) => setPrefs({ onionOn: v })} label="Onion skin on for new documents" />
+        </div>
+        <div className="col-span-2 rounded border border-ink-700 p-2">
+          <div className="mb-1 text-[10px] font-semibold uppercase text-ink-400">Recent colours</div>
+          <div className="flex flex-wrap gap-1">
+            {prefs.recentColors.length === 0 && <span className="text-[10px] text-ink-500">Colours you pick are collected here.</span>}
+            {prefs.recentColors.map((c) => (
+              <span key={c} title={c} className="h-5 w-5 rounded border border-ink-600" style={{ background: c }} />
+            ))}
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------------ version history
+function HistoryModal() {
+  const doc = useStore((s) => s.doc);
+  const [entries, setEntries] = useState(() => listHistory(doc.id));
+  const restore = async (json: string) => {
+    try {
+      const parsed = await parseProject(json);
+      loadDocument(parsed, { saved: false });
+      toast("Snapshot restored (undo history starts fresh).");
+    } catch (e) {
+      toast(`Restore failed: ${(e as Error).message}`);
+    }
+  };
+  return (
+    <Modal
+      title="Project Version History"
+      width={560}
+      onClose={() => set({ modal: null })}
+      footer={
+        <>
+          <Btn onClick={() => setEntries(listHistory(doc.id))}>Refresh</Btn>
+          <Btn variant="primary" onClick={() => set({ modal: null })}>Close</Btn>
+        </>
+      }
+    >
+      <div className="space-y-2 text-[11px] text-ink-200">
+        <p className="rounded bg-ink-850 p-2 text-[10px] text-ink-400">
+          Snapshots are stored in this browser (last 20 per document). Restoring replaces the open document; save it under a new
+          name if you want to keep both versions.
+        </p>
+        {entries.length === 0 && <p className="text-[11px] text-ink-500">No snapshots yet — one is written on each save and autosave.</p>}
+        <div className="max-h-72 divide-y divide-ink-700 overflow-auto rounded border border-ink-700">
+          {entries.map((e, i) => (
+            <div key={i} className="flex items-center gap-2 px-2 py-1.5">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[11px] text-ink-100">{e.label}</div>
+                <div className="text-[10px] text-ink-500">{new Date(e.ts).toLocaleString()} · {(e.json.length / 1024).toFixed(0)} KB</div>
+              </div>
+              <Btn onClick={() => void restore(e.json)}>Restore</Btn>
+              <Btn variant="ghost" onClick={() => downloadBlob(new Blob([e.json], { type: "application/json" }), `${safeName(doc.name)}-${new Date(e.ts).toISOString().slice(0, 19).replace(/[:T]/g, "-")}.anistudio`)}>Download</Btn>
+            </div>
+          ))}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------------ validation
+function ValidateModal() {
+  const doc = useStore((s) => s.doc);
+  const issues = validateDoc(doc);
+  const missing = missingAssets(doc);
+  const errors = issues.filter((i) => i.level === "error");
+  return (
+    <Modal
+      title="Validate Project"
+      width={560}
+      onClose={() => set({ modal: null })}
+      footer={
+        <>
+          <Btn onClick={() => backupProjectFile(doc)}>Download backup</Btn>
+          <Btn variant="primary" onClick={() => set({ modal: null })}>Close</Btn>
+        </>
+      }
+    >
+      <div className="space-y-3 text-[11px] text-ink-200">
+        <div className={cx("rounded p-2", errors.length ? "bg-red-500/15 text-red-200" : "bg-emerald-500/15 text-emerald-200")}>
+          {errors.length ? `${errors.length} blocking issue(s) — saving is disabled until fixed.` : "Document structure is valid. Saving and exporting are safe."}
+        </div>
+        {issues.length > 0 && (
+          <div className="max-h-40 space-y-1 overflow-auto rounded border border-ink-700 p-2">
+            {issues.map((i, n) => (
+              <div key={n} className={i.level === "error" ? "text-red-300" : "text-amber-300"}>
+                [{i.level}] {i.where}: {i.message}
+              </div>
+            ))}
+          </div>
+        )}
+        <div>
+          <div className="mb-1 text-[10px] font-semibold uppercase text-ink-400">Missing assets ({missing.length})</div>
+          {missing.length === 0 ? (
+            <p className="text-[10px] text-ink-500">Every bitmap, sound and symbol reference resolves.</p>
+          ) : (
+            <div className="space-y-1">
+              <div className="max-h-32 space-y-0.5 overflow-auto rounded border border-ink-700 p-2 text-[10px]">
+                {missing.map((m, i) => <div key={i}>{m.kind} “{m.id}” referenced by {m.where}</div>)}
+              </div>
+              <Btn
+                onClick={() => pickFile("image/*,audio/*", (f: File) => {
+                  void (f.type.startsWith("audio/") ? A.importAudio(f, false) : A.importImage(f, false));
+                  toast(`Imported ${f.name} — it now appears in the Library.`);
+                }, true)}
+              >
+                Relink / re-import assets…
+              </Btn>
+            </div>
+          )}
+        </div>
+        <p className="text-[10px] text-ink-500">
+          Validation checks scene/layer/keyframe structure, tween spans, object ids and media references. Media bytes live outside the
+          document, so missing files are reported here rather than silently dropped.
+        </p>
       </div>
     </Modal>
   );
@@ -410,5 +629,8 @@ export default function Modals() {
   if (modal === "shortcuts") return <ShortcutsModal />;
   if (modal === "about") return <About />;
   if (modal === "testMovie") return <TestMovie onClose={() => set({ modal: null })} />;
+  if (modal === "prefs") return <PrefsModal />;
+  if (modal === "history") return <HistoryModal />;
+  if (modal === "validate") return <ValidateModal />;
   return null;
 }

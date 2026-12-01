@@ -1,4 +1,4 @@
-import type { Fill, Gradient, Keyframe, Layer, Obj, PathNode, Tween } from "../model/types";
+import type { Fill, Gradient, Keyframe, Layer, Obj, PathNode, PropKey, Tween } from "../model/types";
 import { mkKeyframe, uid } from "../model/factory";
 import { applyEase } from "./easing";
 import { isColor, lerpColor } from "./color";
@@ -31,7 +31,7 @@ export function sortKeys(l: Layer) {
 }
 
 // ---------------------------------------------------------------- tween evaluation
-const MOTION_NUM = ["x", "y", "sx", "sy", "skx", "alpha", "tintAmt", "bright", "blur", "shBlur", "shDist", "shAngle", "glow"];
+const MOTION_NUM = ["x", "y", "sx", "sy", "skx", "sky", "alpha", "tintAmt", "bright", "blur", "shBlur", "shDist", "shAngle", "glow"];
 const MOTION_COLOR = ["tint", "shColor", "glowColor"];
 const SKIP = new Set(["id", "kind", "name", "rot", "symbolId", "first", "loop", "onClick", "text", "ttype", "font", "align", "assetId", "closed", "star", "bold", "italic"]);
 
@@ -99,13 +99,60 @@ export interface Resolved {
   t: number;
 }
 
+// ------------------------------------------------------- property keyframes
+/** Interpolate one property track at frame f (linear; holds outside range). */
+export function samplePropTrack(keys: PropKey[], f: number): number | string | null {
+  if (!keys.length) return null;
+  const sorted = [...keys].sort((a, b) => a.frame - b.frame);
+  if (f <= sorted[0].frame) return sorted[0].value;
+  if (f >= sorted[sorted.length - 1].frame) return sorted[sorted.length - 1].value;
+  for (let i = 1; i < sorted.length; i++) {
+    const a = sorted[i - 1];
+    const b = sorted[i];
+    if (f >= a.frame && f <= b.frame) {
+      const t = b.frame === a.frame ? 0 : (f - a.frame) / (b.frame - a.frame);
+      if (typeof a.value === "number" && typeof b.value === "number") return a.value + (b.value - a.value) * t;
+      return t < 0.5 ? a.value : b.value;
+    }
+  }
+  return null;
+}
+
+/** Apply property-keyframe overlays (from any keyframe in the layer) to resolved objects. */
+export function applyPropKeys(l: Layer, objs: Obj[], f: number): Obj[] {
+  const tracks = new Map<string, Map<string, PropKey[]>>();
+  for (const k of l.keys) {
+    if (!k.propKeys) continue;
+    for (const [objId, props] of Object.entries(k.propKeys)) {
+      let m = tracks.get(objId);
+      if (!m) { m = new Map(); tracks.set(objId, m); }
+      for (const [prop, keys] of Object.entries(props)) {
+        if (!keys || !keys.length) continue;
+        const existing = m.get(prop) ?? [];
+        m.set(prop, [...existing, ...keys]);
+      }
+    }
+  }
+  if (!tracks.size) return objs;
+  return objs.map((o) => {
+    const m = tracks.get(o.id);
+    if (!m) return o;
+    const r: Record<string, unknown> = { ...o };
+    for (const [prop, keys] of m) {
+      const v = samplePropTrack(keys, f);
+      if (v !== null) r[prop] = v;
+    }
+    return r as unknown as Obj;
+  });
+}
+
 export function resolveLayer(l: Layer, f: number): Resolved | null {
   const kf = keyAt(l, f);
   if (!kf) return null;
   const tw = kf.tween;
-  if (!tw) return { kf, objs: kf.objs, t: 0 };
+  if (!tw) return { kf, objs: applyPropKeys(l, kf.objs, f), t: 0 };
   const nk = nextAdjacent(l, kf);
-  if (!nk) return { kf, objs: kf.objs, t: 0 };
+  if (!nk) return { kf, objs: applyPropKeys(l, kf.objs, f), t: 0 };
   const lin = (f - kf.start) / kf.len;
   const te = applyEase(lin, tw);
   const sampler = tw.path && tw.path.length > 1 ? makeSampler(tw.path) : null;
@@ -122,7 +169,7 @@ export function resolveLayer(l: Layer, f: number): Resolved | null {
     }
     return r;
   });
-  return { kf, objs, t: lin };
+  return { kf, objs: applyPropKeys(l, objs, f), t: lin };
 }
 
 // ---------------------------------------------------------------- frame editing (mutating, operate on a draft layer)

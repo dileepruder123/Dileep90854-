@@ -13,6 +13,8 @@ import {
 import { applyEase } from "../engine/easing";
 import { keyAt, nextAdjacent } from "../engine/timeline";
 import { onAssetChange } from "../engine/assets";
+import { cameraAt } from "../engine/camera";
+import { bonesAtFrame, solveFK } from "../engine/rig";
 import type { Obj, PathNode, ShapeObj } from "../model/types";
 import { mkOval, mkPath, mkRect, mkStar, node } from "../model/factory";
 import { openContextMenu, cx, IconBtn } from "./common";
@@ -172,7 +174,15 @@ export default function Stage() {
     ctx.scale(z, z);
     ctx.translate(offx, offy);
     const opts = { doc: d, live: false, clock: 0, editor: true };
-    if (s.onion.on) renderOnion(ctx, layers, s.frame, s.onion, opts);
+    if (s.onion.on) {
+      // "Selected layers only" scopes onion skinning to the layers that own the
+      // current selection (falls back to every layer when nothing is selected).
+      const selLayerIds = new Set(selectedPlaced(s).map((p) => p.layer.id));
+      const onionLayers = s.onionMode === "selected" && selLayerIds.size
+        ? layers.filter((l) => selLayerIds.has(l.id))
+        : layers;
+      renderOnion(ctx, onionLayers, s.frame, s.onion, opts);
+    }
     renderLayers(ctx, layers, s.frame, opts);
     ctx.restore();
 
@@ -233,6 +243,76 @@ export default function Stage() {
         }
         ctx.stroke();
       }
+    }
+
+    // camera frame + safe areas
+    if (s.show.camera) {
+      const cam = cameraAt(d, s.frame);
+      const cw = d.w / Math.max(0.05, cam.zoom);
+      const ch = d.h / Math.max(0.05, cam.zoom);
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.scale(z, z);
+      const cx = cam.x;
+      const cy = cam.y;
+      ctx.translate(cx, cy);
+      ctx.rotate((cam.rot * Math.PI) / 180);
+      ctx.strokeStyle = "rgba(255,123,213,.85)";
+      ctx.lineWidth = 1 / z;
+      ctx.setLineDash([6 / z, 4 / z]);
+      ctx.strokeRect(-cw / 2, -ch / 2, cw, ch);
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(-8 / z, 0);
+      ctx.lineTo(8 / z, 0);
+      ctx.moveTo(0, -8 / z);
+      ctx.lineTo(0, 8 / z);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (s.show.safe) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,255,255,.35)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      const inset = 0.05;
+      ctx.strokeRect(ox + d.w * z * inset, oy + d.h * z * inset, d.w * z * (1 - inset * 2), d.h * z * (1 - inset * 2));
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // rig skeleton overlay
+    if (s.show.bones && d.rig && d.rig.bones.length && !inSym) {
+      const joints = solveFK(bonesAtFrame(d.rig, s.frame));
+      ctx.save();
+      ctx.lineCap = "round";
+      for (const j of joints) {
+        const [ax, ay] = toScreen([j.x, j.y], s);
+        const [bx, by] = toScreen([j.endX, j.endY], s);
+        const active = j.bone.id === s.boneId;
+        ctx.strokeStyle = active ? "#ffd166" : "rgba(109,124,255,.9)";
+        ctx.lineWidth = active ? 3 : 2;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+        const a = Math.atan2(by - ay, bx - ax);
+        ctx.fillStyle = active ? "#ffd166" : "rgba(109,124,255,.95)";
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx - Math.cos(a - 0.45) * 9, by - Math.sin(a - 0.45) * 9);
+        ctx.lineTo(bx - Math.cos(a + 0.45) * 9, by - Math.sin(a + 0.45) * 9);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(ax, ay, active ? 5 : 4, 0, Math.PI * 2);
+        ctx.fillStyle = active ? "#ffd166" : "#1b1b22";
+        ctx.fill();
+        ctx.strokeStyle = "#6d7cff";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     // selection

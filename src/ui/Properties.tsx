@@ -8,6 +8,7 @@ import { cubicBezier, EASE_PRESETS } from "../engine/easing";
 import { keyAt, nextAdjacent } from "../engine/timeline";
 import { getSound } from "../engine/assets";
 import type { Fill, Obj, Tween } from "../model/types";
+import * as P from "../advanced";
 import { Btn, Check, ColorField, NumField, Row, Section, Select, Slider, cx } from "./common";
 import { SymbolThumb, symbolLength } from "./thumbs";
 
@@ -141,14 +142,20 @@ function TweenSection() {
       <p className="text-[10px] text-ink-500">Frame actions run in Test Movie (Ctrl+Enter) and published output.</p>
       {!tw ? (
         <div className="flex gap-1.5 pt-1">
-          <Btn className="flex-1" onClick={() => A.addTween("motion")} disabled={!kf.objs.length}>Motion Tween</Btn>
-          <Btn className="flex-1" onClick={() => A.addTween("shape")} disabled={!kf.objs.length}>Shape Tween</Btn>
+          <Btn className="flex-1" onClick={() => A.addTween("motion")} disabled={!kf.objs.length}>Motion</Btn>
+          <Btn className="flex-1" onClick={P.addClassicTween} disabled={!kf.objs.length}>Classic</Btn>
+          <Btn className="flex-1" onClick={() => A.addTween("shape")} disabled={!kf.objs.length}>Shape</Btn>
         </div>
       ) : (
         <div className="space-y-2 rounded-lg border border-ink-700 bg-ink-850 p-2">
           <div className="flex items-center justify-between">
-            <span className={cx("rounded px-1.5 py-0.5 text-[10px] font-semibold", tw.kind === "motion" ? "bg-[#33437f] text-sky-100" : "bg-[#2f6a46] text-emerald-100")}>
-              {tw.kind === "motion" ? "MOTION TWEEN" : "SHAPE TWEEN"}
+            <span
+              className={cx(
+                "rounded px-1.5 py-0.5 text-[10px] font-semibold",
+                tw.kind === "motion" ? "bg-[#33437f] text-sky-100" : tw.kind === "classic" ? "bg-[#5c3b7a] text-violet-100" : "bg-[#2f6a46] text-emerald-100",
+              )}
+            >
+              {tw.kind === "motion" ? "MOTION TWEEN" : tw.kind === "classic" ? "CLASSIC TWEEN" : "SHAPE TWEEN"}
             </span>
             <button className="text-[10px] text-red-300 hover:underline" onClick={A.removeTween}>Remove</button>
           </div>
@@ -343,6 +350,9 @@ function ObjectSections({ objs }: { objs: Obj[] }) {
                   {lock ? <Link2 size={13} /> : <Link2Off size={13} />}
                 </button>
               </div>
+              <NumField label="SkY" suffix="°" title="Skew Y" value={o.sky ?? 0} step={1} min={-80} max={80} onChange={(v) => u("Skew Y", (ob) => (ob.sky = v))} />
+              <NumField label="pivot" title="Pivot X (local offset used for rotation/skew)" value={o.pivotX ?? 0} step={1} onChange={(v) => u("Pivot", (ob) => (ob.pivotX = v))} />
+              <NumField label="pivot" title="Pivot Y" value={o.pivotY ?? 0} step={1} onChange={(v) => u("Pivot", (ob) => (ob.pivotY = v))} />
             </>
           )}
         </div>
