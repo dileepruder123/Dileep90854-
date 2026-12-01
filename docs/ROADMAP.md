@@ -301,3 +301,41 @@ exporters (spritesheet, editable HTML5) ──► Export modal
 - Phase 7: runtime event system (mouse/keyboard/touch) in published output, components.
 - Phase 8: MP4 via WebCodecs where available, batch export, publish profiles UI.
 - Phase 9: docking/undocking panels, shortcut import/export UI polish.
+
+---
+
+## Final integration pass (no phase number — the last build)
+
+The user asked for the remaining backlog to be integrated in one pass rather than in
+further numbered phases. Full report: `docs/COMPLETION.md`. Result, measured against
+`docs/CONCEPT_STATUS.md`: **82 Complete · 2 Partial · 0 Missing · 5 External of 89 (92%)**.
+
+Shipped in this pass:
+
+- **Colour** — named colour sets stored in the document (`Doc.colorSets`), chips in the
+  Swatches panel, saved inside `.anistudio`.
+- **Brush** — brush presets in preferences (size, taper, smoothing, spacing, mode) with
+  save/apply/delete; brush spacing is now a real stroke option.
+- **Library** — slash-path folders on symbols and media, folder filter chips, move/rename,
+  a missing-asset banner, relink (image + audio), asset export, usage counts.
+- **Audio** — clip editor in Properties: in/out points, fade in/out, pan, mute, trim-in,
+  trim-out and split at the playhead (`splitClip` / `trimClip` are pure and tested).
+- **Document** — pixel/display aspect ratio, applied by `renderFrameToCanvas` and the SVG
+  exporter, with fields in Document Settings.
+- **Text** — tab stops (`tabRuns`) honoured by the canvas renderer, SVG and the HTML5
+  runtime, fixed box height (`boxH`) for vertical alignment, and `dir: "auto"` paragraph
+  detection (browser UBA does the run ordering).
+- **Import** — animated GIF frames via WebCodecs `ImageDecoder`, image sequences with
+  numeric sort, and video sampled to frames inside a movie clip (no live video layer, and
+  the UI says so).
+- **Export** — saved export profiles, load/save/remove in the Export dialog and batch
+  export with per-profile error capture.
+- **Automation** — `runAutomation()` hosting the documented `ani` API over the command
+  table, with a runner and a sample in the Script panel. JSFL-style, not `.jsfl`.
+- **Workspace** — the secondary panel stack docks left or right of the stage, and named
+  workspaces are saved to preferences with save/apply/delete.
+- **Shortcuts** — live conflict scan plus JSON export/import of the binding table.
+- **Nodes** — Alt+click inserts a real anchor (de Casteljau split); double-click converts
+  smooth/corner.
+- **Tests** — 83 `node:test` cases (18 new for aspect, anchors, tab stops, direction,
+  clip split/trim and library folders).

@@ -234,9 +234,21 @@ export const RUNTIME_JS = String.raw`(function () {
       ctx.textBaseline = "top";
       ctx.textAlign = t.align;
       if ("letterSpacing" in ctx) ctx.letterSpacing = (t.ls || 0) + "px";
+      if (t.dir === "rtl" || t.dir === "auto") ctx.direction = "rtl";
       for (var i = 0; i < t.lines.length; i++) {
         var ly = t.ys && t.ys.length > i ? t.ys[i] : t.y + i * t.size * t.lh;
         var tx = t.xs && t.xs.length > i ? t.xs[i] : t.x;
+        var runs = t.runs && t.runs[i];
+        if (runs && runs.length) {
+          // tabbed line: runs sit on their stops, so draw them left-aligned
+          var lw = t.lw && t.lw.length > i ? t.lw[i] : 0;
+          ctx.textAlign = "left";
+          var st0 = t.align === "left" ? tx : t.align === "center" ? tx - lw / 2 : tx - lw;
+          for (var ri = 0; ri < runs.length; ri++) ctx.fillText(runs[ri].text, st0 + runs[ri].x, ly);
+          if (t.ul || t.st) ctx.fillRect(st0, ly + (t.st ? t.size * 0.45 : t.size * 0.95), lw, Math.max(1, t.size * 0.06));
+          ctx.textAlign = t.align;
+          continue;
+        }
         ctx.fillText(t.lines[i], tx, ly);
         if (t.ul || t.st) {
           var wLine = ctx.measureText(t.lines[i]).width;
@@ -245,6 +257,7 @@ export const RUNTIME_JS = String.raw`(function () {
         }
       }
       if ("letterSpacing" in ctx) ctx.letterSpacing = "0px";
+      ctx.direction = "ltr";
     } else if (pr.k === "img") {
       var im = images[pr.src];
       if (im && im.complete && im.naturalWidth) ctx.drawImage(im, -pr.w / 2, -pr.h / 2, pr.w, pr.h);

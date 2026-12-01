@@ -69,6 +69,32 @@ function measureCtx(): CanvasRenderingContext2D {
   if (!mctx) mctx = document.createElement("canvas").getContext("2d")!;
   return mctx;
 }
+// Strong RTL code points (Hebrew, Arabic, Syriac, Thaana, NKo, presentation forms).
+const RTL_CHAR = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/;
+
+/** Paragraph direction from a string: the first strong character wins. */
+export function detectDir(text: string): "ltr" | "rtl" {
+  for (const ch of text) {
+    if (/[A-Za-z\u00c0-\u02ff\u0370-\u058f]/.test(ch)) return "ltr";
+    if (RTL_CHAR.test(ch)) return "rtl";
+    if (/[\u0660-\u06f9\d]/.test(ch)) continue; // weak: digits do not decide
+  }
+  return "ltr";
+}
+
+/** Direction used for one line of a text object. */
+export function lineDir(o: TextObj, line: string): "ltr" | "rtl" {
+  if (o.dir === "rtl" || o.dir === "ltr") return o.dir;
+  return detectDir(line);
+}
+
+/** Width of a string in the object's font (same metrics the renderer uses). */
+export function measureStr(t: TextObj, str: string): number {
+  const c = measureCtx();
+  c.font = fontString(t);
+  return c.measureText(str).width + (t.ls + (t.kern ?? 0)) * str.length;
+}
+
 export function fontString(t: TextObj): string {
   return `${t.italic ? "italic " : ""}${t.bold ? "bold " : ""}${Math.max(1, t.size)}px ${t.font}`;
 }
@@ -108,6 +134,43 @@ export function wrapText(text: string, maxW: number, widthOf: (s: string) => num
   return out.length ? out : [""];
 }
 
+/** Default tab stop interval: four space widths when the text defines no stops. */
+export const TAB_SPACES = 4;
+
+/**
+ * Split one line at tab characters and place each run on the next tab stop.
+ * Stops are absolute distances from the line start; when the object defines no
+ * stops, a default four-space grid is used and repeats past the last stop.
+ */
+export function tabRuns(
+  line: string, stops: number[] | undefined, widthOf: (s: string) => number, spaceW: number,
+): { width: number; runs: { x: number; text: string }[] } {
+  const runs: { x: number; text: string }[] = [];
+  const sorted = (stops ?? []).filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
+  const step = Math.max(4, spaceW * TAB_SPACES);
+  let x = 0;
+  const parts = line.split("\t");
+  const nextStop = (from: number) => {
+    if (sorted.length) {
+      const hit = sorted.find((s) => s > from + 0.01);
+      if (hit) return hit;
+      // past the last explicit stop: keep repeating its width
+      const last = sorted[sorted.length - 1];
+      const gap = sorted.length > 1 ? last - sorted[sorted.length - 2] : last;
+      return last + Math.max(1, gap) * Math.ceil((from - last) / Math.max(1, gap) + 1);
+    }
+    return Math.ceil((from + 0.01) / step) * step;
+  };
+  parts.forEach((part, i) => {
+    if (part) {
+      runs.push({ x, text: part });
+      x += widthOf(part);
+    }
+    if (i < parts.length - 1) x = nextStop(x);
+  });
+  return { width: x, runs };
+}
+
 export function measureText(t: TextObj): { w: number; h: number; lines: string[]; paraOf: number[] } {
   const c = measureCtx();
   c.font = fontString(t);
@@ -116,20 +179,26 @@ export function measureText(t: TextObj): { w: number; h: number; lines: string[]
   const widthOf = (str: string) => c.measureText(str).width + (t.ls + (t.kern ?? 0)) * str.length;
   const lines: string[] = [];
   const paraOf: number[] = [];
+  const spaceW = c.measureText(" ").width + t.ls;
+  // A line containing tab stops is laid out on the stop grid instead of being
+  // word-wrapped, so tabs never collapse into a single space.
+  const widthOfLine = (l: string) => (l.includes("\t") ? tabRuns(l, t.tabs, widthOf, spaceW).width : widthOf(l));
   const paras = t.text.split("\n");
   paras.forEach((para, i) => {
     const indent = t.indent ?? 0;
-    const chunk = avail ? wrapText(para, Math.max(8, avail - indent), widthOf) : [para];
+    const chunk = avail && !para.includes("\t") ? wrapText(para, Math.max(8, avail - indent), widthOf) : [para];
     for (const ln of chunk) {
       lines.push(ln);
       paraOf.push(i);
     }
   });
   let w = 0;
-  for (const l of lines) w = Math.max(w, widthOf(l));
+  for (const l of lines) w = Math.max(w, widthOfLine(l));
   const boxW = avail ? avail + inset : 0;
   const paraExtra = Math.max(0, paras.length - 1) * (t.paraSpacing ?? 0);
-  const h = Math.max(lines.length * t.size * t.lh + paraExtra + (t.marginT ?? 0), t.size);
+  const contentH = lines.length * t.size * t.lh + paraExtra + (t.marginT ?? 0);
+  // A fixed box height (area text) makes vertical alignment use the box.
+  const h = Math.max(contentH, t.size, t.boxH ?? 0);
   return { w: Math.max(boxW || w + inset, 4), h, lines, paraOf };
 }
 
@@ -138,7 +207,11 @@ export function measureText(t: TextObj): { w: number; h: number; lines: string[]
  * alignment, vertical alignment, box margins, first-line indent and paragraph
  * spacing. Shared by the canvas renderer and every exporter so they agree.
  */
-export function textLayout(o: TextObj): { w: number; h: number; lines: string[]; xs: number[]; ys: number[] } {
+export interface TextRun { x: number; text: string }
+export function textLayout(o: TextObj): {
+  w: number; h: number; lines: string[]; xs: number[]; ys: number[];
+  runs: TextRun[][]; lineW: number[];
+} {
   const mt = measureText(o);
   const marginL = o.marginL ?? 0;
   const marginR = o.marginR ?? 0;
@@ -151,6 +224,11 @@ export function textLayout(o: TextObj): { w: number; h: number; lines: string[];
   const ps = o.paraSpacing ?? 0;
   const xs: number[] = [];
   const ys: number[] = [];
+  // Tab runs are measured once here so canvas, SVG and the HTML5 runtime agree.
+  const runs: TextRun[][] = [];
+  const lineW: number[] = [];
+  const spaceW = measureStr(o, " ");
+  const widthOf = (str: string) => measureStr(o, str);
   let extra = 0;
   let prev = -1;
   mt.lines.forEach((_ln, i) => {
@@ -160,8 +238,17 @@ export function textLayout(o: TextObj): { w: number; h: number; lines: string[];
     prev = para;
     xs.push(baseX + (first ? indent : 0));
     ys.push(yOff + i * o.size * o.lh + extra);
+    const ln = mt.lines[i];
+    if (ln.includes("\t")) {
+      const tr = tabRuns(ln, o.tabs, widthOf, spaceW);
+      runs.push(tr.runs);
+      lineW.push(tr.width);
+    } else {
+      runs.push([]);
+      lineW.push(0);
+    }
   });
-  return { w: mt.w, h: mt.h, lines: mt.lines, xs, ys };
+  return { w: mt.w, h: mt.h, lines: mt.lines, xs, ys, runs, lineW };
 }
 
 // ---------- paths ----------

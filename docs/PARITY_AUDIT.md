@@ -1,5 +1,13 @@
 # Animation Studio — professional parity audit
 
+> **Status note (final integration pass).** This document records the original parity audit.
+> Where a row below still says Missing/Partial, the authoritative current verdict is
+> `docs/CONCEPT_STATUS.md` (82 Complete · 2 Partial · 0 Missing · 5 External of 89) and the
+> change log in `docs/COMPLETION.md`. The rows for relink, aspect ratio, library folders,
+> the audio clip editor, video import, GIF/sequence import, automation, export profiles,
+> panel docking, shortcut conflicts, tab stops/box height, colour sets, brush presets and
+> node add/convert anchors are now **Done**.
+
 _Audited against the "Complete Animation Studio — professional feature-parity" brief._
 Method: static scan of `src/` (17.7k lines, 31 modules), command table (150 commands),
 tool table (18 tools), panel tabs (17), doc model inspection, and a headless run of the

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Clapperboard, Download, Redo2, Undo2 } from "lucide-react";
+import { Clapperboard, Download, Redo2, Save, Undo2 } from "lucide-react";
 import { getState, set, useStore, isDirty } from "../store";
-import { applyWorkspace, COMMANDS, comboFor, runCmd, WORKSPACE_NAMES } from "../commands";
+import { applyWorkspace as applyBuiltinWorkspace, COMMANDS, comboFor, runCmd, WORKSPACE_NAMES } from "../commands";
+import { applyWorkspace, deleteWorkspace, saveWorkspace, workspaceNames } from "../completion";
 import { cx, IconBtn } from "./common";
+import { usePrefs } from "../prefs";
 
 interface MI {
   cmd?: string;
@@ -33,6 +35,9 @@ export default function MenuBar() {
   const mergeDrawing = useStore((s) => !!s.doc.meta?.mergeDrawing);
   const warpEdit = useStore((s) => s.warpEdit);
   const weightPaint = useStore((s) => s.weightPaint);
+  // Saved workspaces live in preferences, so subscribe for reactivity.
+  usePrefs((p) => p.workspaces);
+  const savedNames = workspaceNames();
 
   useEffect(() => {
     if (!open) return;
@@ -53,7 +58,9 @@ export default function MenuBar() {
   const menus: Record<string, MI[]> = {
     File: [
       c("file.start"), c("file.open"), c("file.save"), c("file.saveAs"), c("file.saveCopy"), SEP,
-      c("file.import"), c("file.importLib"), c("file.importScene"), c("file.exportScene"), SEP,
+      c("file.import"), c("file.importLib"), SEP,
+      c("file.importGif"), c("file.importSequence"), c("file.importVideo"),
+      c("file.importScene"), c("file.exportScene"), SEP,
       c("file.export"), c("ctl.test"), SEP,
       c("file.docSettings"), c("file.history"), c("file.validate"), c("file.backup"),
     ],
@@ -113,8 +120,12 @@ export default function MenuBar() {
       c("win.timeline", { checked: ws.showTimeline }), c("win.tools", { checked: ws.showTools }), c("win.right", { checked: ws.showRight }), c("win.panel2", { checked: ws.showPanel2 }), SEP,
       c("win.properties"), c("win.library"), SEP,
       c("win.motion"), c("win.rig"), c("win.camera"), c("win.frames"), SEP,
-      c("win.filters"), c("win.scripts"), c("win.trace"), c("win.a11y"), SEP,
-      ...WORKSPACE_NAMES.map((n) => ({ label: `Workspace: ${n}`, checked: wsName === n, onClick: () => applyWorkspace(n) })),
+      c("win.filters"), c("win.scripts"), c("win.trace"), c("win.a11y"), c("win.dockPanel2"), SEP,
+      ...WORKSPACE_NAMES.map((n) => ({ label: `Workspace: ${n}`, checked: wsName === n, onClick: () => applyBuiltinWorkspace(n) })),
+      ...savedNames.map((n) => ({ label: `My Workspace: ${n}`, checked: wsName === n, onClick: () => applyWorkspace(n) })),
+      SEP,
+      { label: "Save Workspace As…", onClick: () => { const n = window.prompt("Name for this workspace", wsName || "My Workspace"); if (n) saveWorkspace(n); } },
+      ...(savedNames.includes(wsName) ? [{ label: `Delete Workspace “${wsName}”`, onClick: () => deleteWorkspace(wsName) }] : []),
     ],
     Help: [c("edit.shortcuts"), c("help.about")],
   };
@@ -174,14 +185,20 @@ export default function MenuBar() {
       <span className="mx-1 h-4 w-px bg-ink-700" />
       <select
         value={wsName}
-        onChange={(e) => applyWorkspace(e.target.value)}
+        onChange={(e) => (WORKSPACE_NAMES.includes(e.target.value) ? applyBuiltinWorkspace(e.target.value) : applyWorkspace(e.target.value))}
         className="h-6 rounded border border-ink-700 bg-ink-850 px-1.5 text-[11px] text-ink-200 outline-none"
         title="Workspace"
       >
-        {WORKSPACE_NAMES.map((n) => (
+        {[...WORKSPACE_NAMES, ...savedNames].map((n) => (
           <option key={n}>{n}</option>
         ))}
       </select>
+      <IconBtn
+        title="Save the current panel layout as a workspace"
+        onClick={() => { const n = window.prompt("Name for this workspace", wsName || "My Workspace"); if (n) saveWorkspace(n); }}
+      >
+        <Save size={13} />
+      </IconBtn>
       <button onClick={() => runCmd("ctl.test")} className="flex h-6 items-center gap-1 rounded bg-ink-700 px-2 text-[11px] font-medium text-ink-100 hover:bg-ink-600" title="Test Movie (Ctrl+Enter)">
         ▶ Test
       </button>

@@ -11,6 +11,7 @@ import {
   rectsIntersect, simplify, smoothNodes, worldAABB, worldCorners, type Mat, type Pt, type Rect,
 } from "../engine/geometry";
 import { applyEase } from "../engine/easing";
+import { insertAnchorAt } from "../engine/paths";
 import { keyAt, nextAdjacent } from "../engine/timeline";
 import { onAssetChange } from "../engine/assets";
 import { cameraAt } from "../engine/camera";
@@ -89,6 +90,7 @@ interface BrushOpts {
   taper: number; // 0-100, fraction of the stroke that tapers at each end
   pressure: boolean; // honour stylus pressure (ignored when the device has none)
   smoothing: number; // 0-100, width smoothing strength
+  spacing: number; // 1-200, % of brush size between sampled stamps
   zoom: number;
 }
 /**
@@ -98,8 +100,8 @@ interface BrushOpts {
  * zoom level.
  */
 function brushOutline(raw: { p: Pt; pr: number; t: number }[], o: BrushOpts): Pt[] {
-  // resample
-  const minD = Math.max(0.8, 1.5 / o.zoom);
+  // resample: stamps are spaced by the brush setting (percent of the size)
+  const minD = Math.max(0.5, (o.size * Math.max(1, Math.min(200, o.spacing))) / 100, 1.5 / o.zoom);
   const pts: { p: Pt; pr: number; t: number }[] = [];
   for (const r of raw) {
     const last = pts[pts.length - 1];
@@ -1239,6 +1241,22 @@ export default function Stage() {
             }
           }
         }
+        // Alt+click on a segment inserts an anchor (real de Casteljau split).
+        if (e.altKey && one && one.kind === "path" && s.tool === "subselect") {
+          const M = objMatrix(one);
+          const inv = invert(M);
+          if (inv) {
+            const lp = apply(inv, p[0], p[1]);
+            const res = insertAnchorAt(one.nodes, one.closed, lp, 9 / s.view.zoom);
+            if (res) {
+              A.editObjects("Add Anchor", [one.id], (ob) => {
+                if (ob.kind === "path") ob.nodes = res.nodes;
+              });
+              A.selectIds([one.id]);
+              return;
+            }
+          }
+        }
         const hit = pick(p, 5, s);
         if (hit) {
           let ids = s.selIds;
@@ -1770,6 +1788,7 @@ export default function Stage() {
         taper: to.brushTaper,
         pressure: to.brushPressure,
         smoothing: to.brushSmoothing,
+        spacing: to.brushSpacing,
         zoom: z,
       });
       const simp = simplify(poly, 0.25 / z);
@@ -1981,7 +2000,7 @@ export default function Stage() {
 function toolHint(t: string) {
   const h: Record<string, string> = {
     select: "Click to select · drag to move · Alt-drag duplicates · double-click a symbol to edit it",
-    subselect: "Drag anchors and handles · double-click a node to toggle smooth/corner",
+    subselect: "Drag anchors and handles · double-click a node to toggle smooth/corner · Alt+click a segment to add an anchor",
     transform: "Drag handles to scale · drag outside a corner to rotate (Shift snaps 15°)",
     lasso: "Draw a loop around objects to select them",
     polylasso: "Click to add corners · click the first point or double-click to close · Esc cancels",

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter,
   AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeftRight, ArrowUpDown, Download, FlipHorizontal,
-  FlipVertical, Plus, RotateCcw, Trash2, Upload,
+  FlipVertical, Plus, RotateCcw, Trash2, Upload, X,
 } from "lucide-react";
 import * as A from "../actions";
 import { beginGesture, endGesture, getState, jumpHistory, selectedObjs, set, toast, useStore } from "../store";
@@ -11,6 +11,7 @@ import type { Fill, Gradient, PatternFill } from "../model/types";
 import { isGradientFill, isPatternFill } from "../model/types";
 import { mkPatternFill } from "../model/factory";
 import { getImageData } from "../engine/assets";
+import { deleteColorSet, saveColorSet, setColorSetColors } from "../completion";
 import { Btn, Check, ColorField, IconBtn, NumField, Row, Select, cx } from "./common";
 import { downloadBlob } from "../io/project";
 import { pickFile } from "../commands";
@@ -362,6 +363,62 @@ function RecentColors({ onPick }: { onPick: (c: string) => void }) {
   );
 }
 
+// ------------------------------------------------------------- colour sets
+/** Named colour sets saved inside the document (saved with the project). */
+function ColorSets() {
+  const sets = useStore((s) => s.doc.colorSets) ?? [];
+  const doc = useStore((s) => s.doc);
+  const target = useStore((s) => s.colorTarget);
+  return (
+    <div className="space-y-1.5 rounded-lg bg-ink-850 p-2">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] uppercase tracking-wide text-ink-400">Colour sets</span>
+        <button
+          title="Save the current swatch list as a named set"
+          onClick={() => {
+            const name = window.prompt("Name for this colour set", `Set ${sets.length + 1}`);
+            if (name === null) return;
+            saveColorSet(name, getState().doc.swatches);
+          }}
+          className="flex items-center gap-1 rounded bg-ink-700 px-1.5 py-0.5 text-[10px] hover:bg-ink-600"
+        >
+          <Plus size={10} /> From swatches
+        </button>
+      </div>
+      {sets.length === 0 && <p className="text-[10px] text-ink-500">Add swatches, then save them as a named set.</p>}
+      {sets.map((cs) => (
+        <div key={cs.id} className="rounded border border-ink-700 p-1">
+          <div className="mb-1 flex items-center gap-1">
+            <span className="truncate text-[10px] font-semibold text-ink-200">{cs.name}</span>
+            <span className="text-[9px] text-ink-500">{cs.colors.length}</span>
+            <button
+              title="Replace this set with the current swatches"
+              onClick={() => setColorSetColors(cs.id, doc.swatches)}
+              className="ml-auto text-[9px] text-ink-400 hover:text-accent"
+            >
+              update
+            </button>
+            <button title="Delete set" onClick={() => deleteColorSet(cs.id)} className="text-ink-500 hover:text-red-300">
+              <X size={10} />
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {cs.colors.map((c, i) => (
+              <button
+                key={`${cs.id}-${i}-${c}`}
+                title={`${c}${target === "stroke" ? " (stroke)" : ""} — click to apply, Shift+click for stroke`}
+                onClick={(e) => (e.shiftKey || target === "stroke" ? A.applyStroke(c) : A.applyFill(c))}
+                className="h-4 w-4 rounded border border-white/20"
+                style={{ background: c }}
+              />
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // ----------------------------------------------------------------- swatches
 export function SwatchesPanel() {
   const swatches = useStore((s) => s.doc.swatches);
@@ -390,6 +447,7 @@ export function SwatchesPanel() {
           <Plus size={12} />
         </button>
       </div>
+      <ColorSets />
       <div className="flex gap-1.5">
         <Btn onClick={() => downloadBlob(new Blob([JSON.stringify({ swatches: getState().doc.swatches }, null, 2)], { type: "application/json" }), "swatches.json")}><Download size={12} /> Export</Btn>
         <Btn onClick={() => pickFile(".json", async (f) => {

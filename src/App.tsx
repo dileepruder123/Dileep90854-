@@ -70,50 +70,100 @@ function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: T; labe
   );
 }
 
+const PANEL2_TABS = [
+  { id: "color", label: "Color" }, { id: "swatches", label: "Swatches" }, { id: "align", label: "Align" },
+  { id: "transform", label: "Transform" }, { id: "history", label: "History" }, { id: "scenes", label: "Scenes" },
+  { id: "view", label: "View" },
+  { id: "motion", label: "Motion" }, { id: "rig", label: "Rig" }, { id: "camera", label: "Camera" },
+  { id: "frames", label: "Frames" }, { id: "filters", label: "Filters" }, { id: "scripts", label: "Scripts" },
+  { id: "warp", label: "Warp" }, { id: "lipsync", label: "Lip Sync" }, { id: "trace", label: "Trace" }, { id: "a11y", label: "A11y" },
+] as const;
+
+function Panel2Body({ tab }: { tab: Workspace["tab2"] }) {
+  return (
+    <>
+      {tab === "color" && <ColorPanel />}
+      {tab === "swatches" && <SwatchesPanel />}
+      {tab === "align" && <AlignPanel />}
+      {tab === "transform" && <TransformPanel />}
+      {tab === "history" && <HistoryPanel />}
+      {tab === "scenes" && <ScenePanel />}
+      {tab === "view" && <ViewPanel />}
+      {tab === "motion" && <MotionPanel />}
+      {tab === "rig" && <RigPanel />}
+      {tab === "camera" && <CameraPanel />}
+      {tab === "frames" && <FramePickerPanel />}
+      {tab === "filters" && <FiltersPanel />}
+      {tab === "scripts" && <ScriptPanel />}
+      {tab === "warp" && <WarpPanel />}
+      {tab === "lipsync" && <LipSyncPanel />}
+      {tab === "trace" && <TracePanel />}
+      {tab === "a11y" && <A11yPanel />}
+    </>
+  );
+}
+
+/** Dock/undock the secondary panel stack between the right column and the left edge. */
+function DockBtn({ ws }: { ws: Workspace }) {
+  const left = ws.panel2Dock === "left";
+  return (
+    <button
+      title={left ? "Dock these panels back in the right column" : "Dock these panels to the left of the stage"}
+      onClick={() => set((s) => ({ ws: { ...s.ws, panel2Dock: left ? "right" : "left" } }))}
+      className="mb-0.5 ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] text-ink-400 hover:bg-ink-700 hover:text-ink-100"
+    >
+      {left ? "dock right ▸" : "◂ dock left"}
+    </button>
+  );
+}
+
+function Panel2Tabs({ ws }: { ws: Workspace }) {
+  return (
+    <div className="flex h-8 shrink-0 items-end gap-0.5 overflow-x-auto border-b border-ink-700 bg-ink-900 px-1.5">
+      {PANEL2_TABS.map((t) => (
+        <button
+          key={t.id}
+          onClick={() => set((s) => ({ ws: { ...s.ws, tab2: t.id } }))}
+          className={cx("rounded-t-md px-2 py-1.5 text-[11px] font-semibold transition-colors", ws.tab2 === t.id ? "bg-ink-800 text-white shadow-[inset_0_2px_0_0_#6d7cff]" : "text-ink-400 hover:text-ink-100")}
+        >
+          {t.label}
+        </button>
+      ))}
+      <DockBtn ws={ws} />
+    </div>
+  );
+}
+
 function RightColumn({ ws, panel2H, setPanel2H }: { ws: Workspace; panel2H: number; setPanel2H: (n: number) => void }) {
   const patch = (p: Partial<Workspace>) => set((s) => ({ ws: { ...s.ws, ...p } }));
+  const dockedLeft = ws.panel2Dock === "left";
   return (
     <div className="flex min-h-0 shrink-0 flex-col border-l border-ink-700 bg-ink-800" style={{ width: ws.rightW }}>
       <Tabs tabs={[{ id: "properties", label: "Properties" }, { id: "library", label: "Library" }]} value={ws.tab1} onChange={(t) => patch({ tab1: t })} />
       <div className="min-h-0 flex-1 bg-ink-800">{ws.tab1 === "properties" ? <Properties /> : <Library />}</div>
-      {ws.showPanel2 && (
+      {ws.showPanel2 && !dockedLeft && (
         <>
           <Resizer dir="h" onDrag={(d) => setPanel2H(Math.max(120, Math.min(560, panel2H - d)))} />
           <div className="flex shrink-0 flex-col" style={{ height: panel2H }}>
-            <Tabs
-              tabs={[
-                { id: "color", label: "Color" }, { id: "swatches", label: "Swatches" }, { id: "align", label: "Align" },
-                { id: "transform", label: "Transform" }, { id: "history", label: "History" }, { id: "scenes", label: "Scenes" },
-                { id: "view", label: "View" },
-                { id: "motion", label: "Motion" }, { id: "rig", label: "Rig" }, { id: "camera", label: "Camera" },
-                { id: "frames", label: "Frames" }, { id: "filters", label: "Filters" }, { id: "scripts", label: "Scripts" },
-                { id: "warp", label: "Warp" }, { id: "lipsync", label: "Lip Sync" }, { id: "trace", label: "Trace" }, { id: "a11y", label: "A11y" },
-              ]}
-              value={ws.tab2}
-              onChange={(t) => patch({ tab2: t })}
-            />
+            <Panel2Tabs ws={ws} />
             <div className="min-h-0 flex-1 overflow-auto bg-ink-800">
-              {ws.tab2 === "color" && <ColorPanel />}
-              {ws.tab2 === "swatches" && <SwatchesPanel />}
-              {ws.tab2 === "align" && <AlignPanel />}
-              {ws.tab2 === "transform" && <TransformPanel />}
-              {ws.tab2 === "history" && <HistoryPanel />}
-              {ws.tab2 === "scenes" && <ScenePanel />}
-              {ws.tab2 === "view" && <ViewPanel />}
-              {ws.tab2 === "motion" && <MotionPanel />}
-              {ws.tab2 === "rig" && <RigPanel />}
-              {ws.tab2 === "camera" && <CameraPanel />}
-              {ws.tab2 === "frames" && <FramePickerPanel />}
-              {ws.tab2 === "filters" && <FiltersPanel />}
-              {ws.tab2 === "scripts" && <ScriptPanel />}
-              {ws.tab2 === "warp" && <WarpPanel />}
-              {ws.tab2 === "lipsync" && <LipSyncPanel />}
-              {ws.tab2 === "trace" && <TracePanel />}
-              {ws.tab2 === "a11y" && <A11yPanel />}
+              <Panel2Body tab={ws.tab2} />
             </div>
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** Secondary panel stack docked as its own column left of the stage. */
+function LeftPanel({ ws }: { ws: Workspace }) {
+  return (
+    <div className="flex min-h-0 shrink-0 flex-col border-r border-ink-700 bg-ink-800" style={{ width: ws.panel2W ?? 300 }}>
+      <Panel2Tabs ws={ws} />
+      <div className="min-h-0 flex-1 overflow-auto bg-ink-800">
+        <Panel2Body tab={ws.tab2} />
+      </div>
     </div>
   );
 }
@@ -138,6 +188,12 @@ function Editor() {
       <MenuBar />
       <div className="flex min-h-0 flex-1">
         {ws.showTools && <Toolbar />}
+        {ws.showRight && ws.showPanel2 && ws.panel2Dock === "left" && (
+          <>
+            <LeftPanel ws={ws} />
+            <Resizer dir="v" onDrag={(d) => set((s) => ({ ws: { ...s.ws, panel2W: Math.max(200, Math.min(560, (s.ws.panel2W ?? 300) + d)) } }))} />
+          </>
+        )}
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1">
             <Stage />

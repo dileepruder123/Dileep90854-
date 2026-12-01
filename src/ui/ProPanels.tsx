@@ -3,6 +3,7 @@ import {
   Bone as BoneIcon, Copy, Film, Layers, ListTree, Plus, Spline, Trash2, Video, Wand2, ZoomIn,
 } from "lucide-react";
 import * as P from "../advanced";
+import { AUTOMATION_SAMPLE, runAutomation } from "../completion";
 import * as A from "../actions";
 import { beginGesture, endGesture, getState, selectedObjs, set, useStore, toast } from "../store";
 import type { Bone, FilterDef } from "../model/types";
@@ -855,7 +856,54 @@ export function ScriptPanel() {
           Scripts run through an isolated runner with a frozen API (play, stop, gotoFrame, gotoLabel, setVar, getVar, log).
           It is a scoped <code>Function</code> boundary, not a browser sandbox — only run code you trust.
         </Hint>
+        <AutomationPanel />
       </div>
+    </div>
+  );
+}
+
+/** JSFL-style editor automation: run a script against the documented `ani` API. */
+function AutomationPanel() {
+  const [code, setCode] = useState(AUTOMATION_SAMPLE);
+  const [log, setLog] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="space-y-1 rounded-lg border border-ink-700 bg-ink-850 p-2">
+      <div className="flex items-center gap-2">
+        <span className="text-[10px] uppercase tracking-wide text-ink-400">Automation (ani API)</span>
+        <button className="ml-auto rounded bg-ink-700 px-1.5 py-0.5 text-[10px] hover:bg-ink-600" onClick={() => setCode(AUTOMATION_SAMPLE)}>
+          Sample
+        </button>
+        <button
+          className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-white hover:brightness-110"
+          onClick={() => {
+            const res = runAutomation(code);
+            setLog(res.log);
+            setError(res.error ?? null);
+            toast(res.ok ? `Automation ran (${res.log.length} log lines)` : `Automation failed: ${res.error}`);
+          }}
+        >
+          Run
+        </button>
+      </div>
+      <textarea
+        value={code}
+        onChange={(e) => setCode(e.target.value)}
+        spellCheck={false}
+        className="h-28 w-full resize-y rounded border border-ink-700 bg-ink-950 p-1.5 font-mono text-[11px] text-ink-100 outline-none focus:border-accent"
+      />
+      <div className="max-h-24 overflow-auto rounded bg-ink-950 p-1 font-mono text-[10px] text-ink-300">
+        {error && <div className="text-red-300">{error}</div>}
+        {log.length === 0 && !error && <span className="text-ink-500">No output yet. ani.list() returns every command id.</span>}
+        {log.map((l, i) => (
+          <div key={i}>{l}</div>
+        ))}
+      </div>
+      <p className="text-[10px] leading-relaxed text-ink-500">
+        JSFL-style counterpart, not `.jsfl` compatibility: <code>ani.run(id)</code>, <code>ani.list()</code>,{" "}
+        <code>ani.frame(n)</code>, <code>ani.select(ids)</code>, <code>ani.objects()</code>, <code>ani.doc()</code>,{" "}
+        <code>ani.tool(name)</code>, <code>ani.log()</code>, <code>ani.alert()</code>. Runs in the page context.
+      </p>
     </div>
   );
 }

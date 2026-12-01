@@ -11,6 +11,24 @@ export interface Prefs {
   onionOn: boolean; // onion skin enabled for new documents
   maxUndo: number; // history depth
   recentColors: string[];
+  brushPresets: BrushPreset[]; // saved brush configurations
+  workspaces: SavedWorkspace[]; // user-defined panel layouts
+  shortcutsConflictWarn: boolean; // flag duplicate key bindings in the editor
+}
+
+export interface BrushPreset {
+  id: string;
+  name: string;
+  size: number;
+  taper: number; // 0-100
+  smoothing: number; // 0-100
+  spacing: number; // % of the brush size between stamps (1-200)
+  mode: "classic" | "fluid";
+}
+
+export interface SavedWorkspace {
+  name: string;
+  ws: Record<string, unknown>; // the panel layout object from the store
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -22,6 +40,13 @@ export const DEFAULT_PREFS: Prefs = {
   onionOn: false,
   maxUndo: 300,
   recentColors: [],
+  brushPresets: [
+    { id: "bp-ink", name: "Ink brush", size: 6, taper: 70, smoothing: 40, spacing: 10, mode: "classic" },
+    { id: "bp-marker", name: "Marker", size: 18, taper: 10, smoothing: 20, spacing: 6, mode: "classic" },
+    { id: "bp-fluid", name: "Fluid paint", size: 14, taper: 55, smoothing: 65, spacing: 8, mode: "fluid" },
+  ],
+  workspaces: [],
+  shortcutsConflictWarn: true,
 };
 
 const KEY = "anistudio:prefs";

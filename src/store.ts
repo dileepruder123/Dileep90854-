@@ -31,6 +31,7 @@ export interface ToolOpts {
   smooth: "smooth" | "straighten" | "ink";
   eraserMode: "objects" | "fills" | "lines" | "selected";
   eraserSize: number;
+  brushSpacing: number; // % of brush size between stamps (1-200)
   bucketTolerance: number; // 0..255 colour distance for the flood fill
   bucketGap: number; // px of gap the bucket closes before filling
   bucketExpand: number; // px the filled region grows afterwards
@@ -54,6 +55,10 @@ export interface Workspace {
   tab2:
     | "color" | "swatches" | "align" | "transform" | "history" | "scenes"
     | "motion" | "rig" | "camera" | "frames" | "filters" | "scripts" | "warp" | "lipsync" | "trace" | "a11y" | "view";
+  // Panel docking: the secondary panel stack lives in the right column (default)
+  // or as its own column to the left of the stage, with its own width.
+  panel2Dock?: "right" | "left";
+  panel2W?: number;
 }
 
 export const WORKSPACES: Record<string, Workspace> = {
@@ -160,7 +165,7 @@ function initial(): S {
       radius: 0, ovalStart: 0, ovalEnd: 360, sides: 5, star: true, depth: 50, inner: 0, brushSize: 18, brushMode: "fluid",
       brushTaper: 60, brushPressure: true, brushSmoothing: 50,
       smooth: "smooth", eraserMode: "objects", eraserSize: 14,
-      bucketTolerance: 32, bucketGap: 2, bucketExpand: 0,
+      brushSpacing: 8, bucketTolerance: 32, bucketGap: 2, bucketExpand: 0,
     },
     fill: getPrefs().defaultFill,
     stroke: "#1b1b1f",

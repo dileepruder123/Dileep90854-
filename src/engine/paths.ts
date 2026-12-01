@@ -8,6 +8,69 @@ export function cloneNodes(nodes: PathNode[]): PathNode[] {
   return nodes.map((n) => ({ ...n }));
 }
 
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/**
+ * Insert a real anchor on the outline closest to `q` (local coordinates),
+ * splitting the segment with de Casteljau so the curve does not change shape.
+ * Returns null when the closest point is farther than `maxDist`.
+ */
+export function insertAnchorAt(
+  nodes: PathNode[], closed: boolean, q: [number, number], maxDist = Infinity,
+): { nodes: PathNode[]; index: number; dist: number } | null {
+  if (nodes.length < 2) return null;
+  const n = nodes.length;
+  const segCount = closed ? n : n - 1;
+  let best: { i: number; t: number; dist: number } | null = null;
+  for (let i = 0; i < segCount; i++) {
+    const a = nodes[i];
+    const b = nodes[(i + 1) % n];
+    const p0 = [a.x, a.y] as const;
+    const p1 = [a.x + a.ox, a.y + a.oy] as const;
+    const p2 = [b.x + b.ix, b.y + b.iy] as const;
+    const p3 = [b.x, b.y] as const;
+    const STEPS = 24;
+    for (let k = 0; k <= STEPS; k++) {
+      const t = k / STEPS;
+      const u = 1 - t;
+      const x = u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0];
+      const y = u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1];
+      const d = Math.hypot(x - q[0], y - q[1]);
+      if (!best || d < best.dist) best = { i, t, dist: d };
+    }
+  }
+  if (!best || best.dist > maxDist) return null;
+  const { i, t } = best;
+  const a = nodes[i];
+  const b = nodes[(i + 1) % n];
+  const p0: [number, number] = [a.x, a.y];
+  const p1: [number, number] = [a.x + a.ox, a.y + a.oy];
+  const p2: [number, number] = [b.x + b.ix, b.y + b.iy];
+  const p3: [number, number] = [b.x, b.y];
+  const c1: [number, number] = [lerp(p0[0], p1[0], t), lerp(p0[1], p1[1], t)];
+  const c2: [number, number] = [lerp(p1[0], p2[0], t), lerp(p1[1], p2[1], t)];
+  const c3: [number, number] = [lerp(p2[0], p3[0], t), lerp(p2[1], p3[1], t)];
+  const d1: [number, number] = [lerp(c1[0], c2[0], t), lerp(c1[1], c2[1], t)];
+  const d2: [number, number] = [lerp(c2[0], c3[0], t), lerp(c2[1], c3[1], t)];
+  const mid: [number, number] = [lerp(d1[0], d2[0], t), lerp(d1[1], d2[1], t)];
+  const out = cloneNodes(nodes);
+  // first half: the original start node keeps a shorter out-handle
+  out[i].ox = c1[0] - p0[0];
+  out[i].oy = c1[1] - p0[1];
+  // second half: the end node gets a shorter in-handle
+  const bIdx = (i + 1) % n;
+  out[bIdx].ix = c3[0] - p3[0];
+  out[bIdx].iy = c3[1] - p3[1];
+  const node: PathNode = {
+    x: mid[0], y: mid[1],
+    ix: d1[0] - mid[0], iy: d1[1] - mid[1],
+    ox: d2[0] - mid[0], oy: d2[1] - mid[1],
+  };
+  const index = i + 1;
+  out.splice(index, 0, node);
+  return { nodes: out, index, dist: best.dist };
+}
+
 /** Distance between two anchors (handles ignored). */
 function dist(a: PathNode, b: PathNode): number {
   return Math.hypot(a.x - b.x, a.y - b.y);

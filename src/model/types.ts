@@ -219,8 +219,10 @@ export interface TextObj extends BaseObj {
   marginL?: number; // left inset inside the box
   marginR?: number; // right inset
   marginT?: number; // top inset
-  kern?: number; // extra tracking per glyph (px)
-  dir?: "ltr" | "rtl"; // paragraph direction
+  kern?: number;
+  tabs?: number[]; // tab stop positions in px from the line start
+  boxH?: number; // explicit area-text box height (0/undefined = measured)
+  dir?: "ltr" | "rtl" | "auto"; // paragraph direction ("auto" = first strong character)
 }
 export interface SymObj extends BaseObj {
   kind: "symbol";
@@ -345,6 +347,7 @@ export interface Sym {
   name: string;
   type: SymbolType;
   layers: Layer[];
+  folder?: string; // library folder path (build 9)
 }
 
 export interface MediaItem {
@@ -355,6 +358,7 @@ export interface MediaItem {
   h?: number;
   duration?: number;
   folder?: string; // library folder path (v2)
+  missing?: boolean; // bytes are gone (relink with the Relink dialog)
 }
 
 export interface Guide {
@@ -375,6 +379,8 @@ export interface DocMeta {
   exportScale: number; // default export scale
   colorProfile: "sRGB" | "Display P3" | "Adobe RGB"; // metadata only (canvas is sRGB)
   mergeDrawing?: boolean; // v2 drawing mode: new shapes union with what they touch
+  pixelAspect?: number; // width/height of a pixel (default 1 = square)
+  displayAspect?: number; // display width/height override (default w/h)
   createdAt: string;
   modifiedAt: string;
   author: string;
@@ -453,4 +459,12 @@ export interface Doc {
   presets?: MotionPreset[]; // document motion presets
   exportProfiles?: ExportProfile[];
   workArea?: { start: number; end: number } | null;
+  colorSets?: ColorSet[]; // named swatch groups (build 9)
+}
+
+/** A named, reusable group of swatches shown in the Colour panel. */
+export interface ColorSet {
+  id: string;
+  name: string;
+  colors: string[];
 }

@@ -20,9 +20,17 @@
 > picker with recent colours and palette import, oval arc/donut parameters,
 > area text and text on a path.
 >
-> **Build 8 (this one):** polygon lasso, pivot and bitmap-selection tools; a real paint bucket
+> **Build 8:** polygon lasso, pivot and bitmap-selection tools; a real paint bucket
 > (flood fill + gap closing traced back to vector paths); two shortcut collisions fixed.
 > Report: `docs/PHASE8.md`.
+>
+> **Final integration pass (this one, no new phase number):** every Partial/Missing row in
+> `docs/CONCEPT_STATUS.md` was closed except the two performance rows. Named colour sets,
+> brush presets, library folders + relink + asset export, audio clip editor (in/out, fades,
+> pan, trim/split), pixel/display aspect ratio, text tab stops + fixed box height + auto
+> paragraph direction, animated-GIF and image-sequence import, video sampling to frames,
+> export profiles with batch export, JSFL-style `ani` automation, panel docking with saved
+> workspaces and shortcut conflict detection + import/export. Report: `docs/COMPLETION.md`.
 >
 > **Build 7:** pattern + bitmap tiling fills, gradient repeat/reflect spread and
 > radial focal points, variable-width (tapered) strokes as real geometry, inside/outside stroke

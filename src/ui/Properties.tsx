@@ -9,6 +9,8 @@ import { boundsOfObjs, localBounds, worldAABB } from "../engine/geometry";
 import { cubicBezier, EASE_PRESETS } from "../engine/easing";
 import { keyAt, nextAdjacent } from "../engine/timeline";
 import { getSound } from "../engine/assets";
+import { applyBrushPreset, deleteBrushPreset, saveBrushPreset, splitClipAtPlayhead, trimClipToPlayhead, updateClip } from "../completion";
+import { usePrefs } from "../prefs";
 import type { Fill, Obj, Tween } from "../model/types";
 import * as P from "../advanced";
 import { Btn, Check, ColorField, NumField, Row, Section, Select, Slider, cx } from "./common";
@@ -227,11 +229,82 @@ function AudioSection() {
             <Check checked={c.loop} onChange={(v) => A.updateClip(l.id, c.id, { loop: v })} label="Loop" />
             <button className="ml-auto text-red-300 hover:text-red-200" title="Remove sound" onClick={() => A.removeClip(l.id, c.id)}><Trash2 size={13} /></button>
           </Row>
+          <div className="space-y-1.5 rounded border border-ink-700 p-1.5">
+            <div className="text-[10px] uppercase tracking-wide text-ink-400">Clip · trim &amp; mix</div>
+            <Row>
+              <NumField
+                className="w-[86px]"
+                label="In"
+                suffix="s"
+                value={c.inPoint ?? 0}
+                min={0}
+                max={getSound(c.soundId)?.duration ?? 3600}
+                step={0.05}
+                onChange={(v) => updateClip(c.id, { inPoint: Math.min(v, (c.outPoint ?? Infinity) - 0.05) })}
+              />
+              <NumField
+                className="w-[86px]"
+                label="Out"
+                suffix="s"
+                value={c.outPoint ?? getSound(c.soundId)?.duration ?? 0}
+                min={0.05}
+                max={getSound(c.soundId)?.duration ?? 3600}
+                step={0.05}
+                onChange={(v) => updateClip(c.id, { outPoint: Math.max(v, (c.inPoint ?? 0) + 0.05) })}
+              />
+              <NumField className="w-[74px]" label="Fade in" suffix="s" value={c.fadeIn ?? 0} min={0} max={30} step={0.05} onChange={(v) => updateClip(c.id, { fadeIn: v })} />
+              <NumField className="w-[74px]" label="Fade out" suffix="s" value={c.fadeOut ?? 0} min={0} max={30} step={0.05} onChange={(v) => updateClip(c.id, { fadeOut: v })} />
+            </Row>
+            <Row>
+              <span className="w-10 text-[11px] text-ink-400">Pan</span>
+              <Slider value={c.pan ?? 0} min={-1} max={1} step={0.05} onChange={(v) => updateClip(c.id, { pan: v })} />
+              <span className="w-8 text-right text-[10px] text-ink-400">{(c.pan ?? 0) === 0 ? "C" : (c.pan ?? 0) < 0 ? `L${Math.round(-(c.pan ?? 0) * 100)}` : `R${Math.round((c.pan ?? 0) * 100)}`}</span>
+            </Row>
+            <Row>
+              <Btn onClick={() => trimClipToPlayhead(c.id, "in")}>Trim in ▶</Btn>
+              <Btn onClick={() => trimClipToPlayhead(c.id, "out")}>Trim out ▶</Btn>
+              <Btn onClick={() => splitClipAtPlayhead(c.id)}>Split ▶</Btn>
+              <Check checked={!!c.muted} onChange={(v) => updateClip(c.id, { muted: v })} label="Mute" />
+            </Row>
+            <p className="text-[10px] text-ink-500">In/out trim the source, fades and pan are honoured by playback, WebM and Test Movie exports.</p>
+          </div>
         </div>
       ))}
     </Section>
   );
 }
+function BrushPresets() {
+  const presets = usePrefs((p) => p.brushPresets);
+  return (
+    <div className="space-y-1 rounded border border-ink-700 p-1.5">
+      <div className="flex items-center gap-1">
+        <span className="text-[10px] uppercase tracking-wide text-ink-400">Brush presets</span>
+        <button
+          className="ml-auto rounded bg-ink-700 px-1.5 py-0.5 text-[10px] hover:bg-ink-600"
+          onClick={() => {
+            const n = window.prompt("Preset name", `Brush ${presets.length + 1}`);
+            if (n !== null) saveBrushPreset(n);
+          }}
+        >
+          Save current
+        </button>
+      </div>
+      {presets.length === 0 && <p className="text-[10px] text-ink-500">Save the current size, taper, smoothing and mode as a preset.</p>}
+      {presets.map((p) => (
+        <div key={p.id} className="flex items-center gap-1 text-[10px]">
+          <button className="flex-1 truncate text-left text-ink-200 hover:text-accent" title={`Apply ${p.name}`} onClick={() => applyBrushPreset(p.id)}>
+            {p.name}
+          </button>
+          <span className="text-ink-500">{p.size}px · {p.mode}</span>
+          <button className="text-ink-500 hover:text-red-300" title="Delete preset" onClick={() => deleteBrushPreset(p.id)}>
+            <Trash2 size={10} />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ToolSection() {
   const tool = useStore((s) => s.tool);
   const hasPressure = detectPressure();
@@ -323,10 +396,12 @@ function ToolSection() {
               : "No pressure-capable input detected (mouse/trackpad): strokes keep a constant width. Connect a pen tablet for pressure and tilt."}
           </p>
           <NumField label="T" suffix="% · end taper" value={o.brushTaper} min={0} max={100} decimals={0} onChange={(v) => setO({ brushTaper: v })} />
+          <NumField label="Sp" title="Spacing between stamps, as a percentage of the brush size" suffix="% · spacing" value={o.brushSpacing} min={1} max={200} decimals={0} onChange={(v) => setO({ brushSpacing: v })} />
           {o.brushMode === "fluid" && (
             <NumField label="M" suffix="% · width smoothing" value={o.brushSmoothing} min={0} max={100} decimals={0} onChange={(v) => setO({ brushSmoothing: v })} />
           )}
           <Check checked={o.brushPressure} onChange={(v) => setO({ brushPressure: v })} label="Stylus pressure" />
+          <BrushPresets />
         </>
       )}
       {tool === "pencil" && (
@@ -576,8 +651,8 @@ function ObjectSections({ objs }: { objs: Obj[] }) {
             <NumField label="In" title="First-line indent" value={o.indent ?? 0} step={1} min={-400} max={400} onChange={(v) => u("Indent", (ob) => ob.kind === "text" && (ob.indent = v))} />
             <Select
               value={o.dir ?? "ltr"}
-              onChange={(v) => u("Text Direction", (ob) => ob.kind === "text" && (ob.dir = v as "ltr" | "rtl"))}
-              options={[{ v: "ltr", l: "Left → right" }, { v: "rtl", l: "Right → left" }]}
+              onChange={(v) => u("Text Direction", (ob) => ob.kind === "text" && (ob.dir = v as "ltr" | "rtl" | "auto"))}
+              options={[{ v: "ltr", l: "Left → right" }, { v: "rtl", l: "Right → left" }, { v: "auto", l: "Auto (first strong char)" }]}
             />
             <NumField label="Ml" title="Left margin inside the box" value={o.marginL ?? 0} step={1} min={0} max={400} onChange={(v) => u("Left Margin", (ob) => ob.kind === "text" && (ob.marginL = v))} />
             <NumField label="Mr" title="Right margin" value={o.marginR ?? 0} step={1} min={0} max={400} onChange={(v) => u("Right Margin", (ob) => ob.kind === "text" && (ob.marginR = v))} />
@@ -595,7 +670,36 @@ function ObjectSections({ objs }: { objs: Obj[] }) {
               onChange={(v) => A.setTextBoxWidth(v)}
             />
             <span className="text-[10px] text-ink-500">{o.pathNodes ? "on path" : o.boxW ? "area text" : "auto"}</span>
+            <NumField
+              label="Height"
+              title="Fixed text-box height in px (0 = height follows the text); vertical alignment uses it"
+              value={o.boxH ?? 0}
+              min={0}
+              max={4000}
+              decimals={0}
+              onChange={(v) => u("Text Box Height", (ob) => ob.kind === "text" && (v > 0 ? (ob.boxH = v) : delete ob.boxH))}
+            />
           </Row>
+          <label className="flex items-center gap-1.5" title="Tab stops in px from the text left edge — comma separated. Empty uses a four-space grid.">
+            <span className="min-w-4 shrink-0 text-[11px] font-medium text-ink-400">Tabs</span>
+            <input
+              value={(o.tabs ?? []).join(", ")}
+              placeholder="e.g. 60, 140, 220"
+              onKeyDown={(e) => e.stopPropagation()}
+              onChange={(e) => {
+                const stops = e.target.value
+                  .split(/[,;\s]+/)
+                  .map((n) => parseFloat(n))
+                  .filter((n) => Number.isFinite(n) && n > 0);
+                u("Tab Stops", (ob) => {
+                  if (ob.kind !== "text") return;
+                  if (stops.length) ob.tabs = stops;
+                  else delete ob.tabs;
+                });
+              }}
+              className="h-6 w-full min-w-0 rounded border border-ink-700 bg-ink-900 px-1.5 text-[11px] text-ink-100 outline-none focus:border-accent"
+            />
+          </label>
           <Row>
             <Btn onClick={A.textOnPath} title="Attach this text to the selected path">Text on path</Btn>
             <Btn variant="ghost" disabled={!o.pathNodes} onClick={A.detachTextFromPath}>Detach</Btn>

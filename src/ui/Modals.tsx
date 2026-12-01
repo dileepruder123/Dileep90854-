@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Keyboard, Loader2, RotateCcw, Search } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, Keyboard, Loader2, RotateCcw, Search, Upload } from "lucide-react";
 import * as A from "../actions";
 import { getState, mutate, set, toast, useStore } from "../store";
 import { COMMANDS, comboFor, eventCombo, findCmd, pickFile } from "../commands";
@@ -11,6 +11,8 @@ import {
 } from "../io/exporters";
 import TestMovie from "./TestMovie";
 import { resetPrefs, setPrefs, usePrefs } from "../prefs";
+import { deleteExportProfile, runBatchExport, saveExportProfile } from "../completion";
+import { frameSize } from "../model/aspect";
 import { listHistory, parseProject, backupProjectFile, safeName, downloadBlob } from "../io/project";
 import { missingAssets, validateDoc } from "../model/migrate";
 import { loadDocument } from "../store";
@@ -36,7 +38,11 @@ function DocSettings() {
   const [exportScale, setExportScale] = useState(meta?.exportScale ?? 1);
   const [profile, setProfile] = useState(meta?.colorProfile ?? "sRGB");
   const [author, setAuthor] = useState(meta?.author ?? "");
+  const [pixelAspect, setPixelAspect] = useState(meta?.pixelAspect ?? 1);
+  const [displayAspect, setDisplayAspect] = useState(meta?.displayAspect ?? +(w / h).toFixed(4));
   const ok = w >= 16 && w <= 8192 && h >= 16 && h <= 8192 && fps >= 1 && fps <= 120 && grid >= 2;
+  // Output size the exporters will produce with these aspect settings.
+  const outSize = frameSize({ ...d, w: Math.round(w), h: Math.round(h), meta: { ...(d.meta ?? {}), pixelAspect, displayAspect } } as typeof d, 1);
   return (
     <Modal
       title="Document Settings"
@@ -64,6 +70,7 @@ function DocSettings() {
                   exportScale, colorProfile: profile,
                   createdAt: doc.meta?.createdAt ?? new Date().toISOString(),
                   modifiedAt: new Date().toISOString(), author,
+                  pixelAspect, displayAspect,
                 };
               });
               set({ modal: null, fitTick: getState().fitTick + 1 });
@@ -100,6 +107,19 @@ function DocSettings() {
           <NumField label="PPI" value={ppi} min={36} max={600} decimals={0} onChange={setPpi} />
           <NumField label="Export ×" value={exportScale} min={0.1} max={8} step={0.25} onChange={setExportScale} />
         </div>
+        <div className="grid grid-cols-2 gap-3">
+          <NumField label="Pixel aspect" value={pixelAspect} min={0.05} max={10} step={0.05} onChange={setPixelAspect} />
+          <NumField label="Display aspect" value={displayAspect} min={0.05} max={10} step={0.05} onChange={setDisplayAspect} />
+        </div>
+        <p className="rounded border border-ink-700 p-2 text-[10px] leading-relaxed text-ink-500">
+          Pixel aspect &gt; 1 widens every pixel (anamorphic); display aspect is the final frame ratio,
+          defaulting to {w} × {h} = {(w / h).toFixed(3)}. Output size becomes{" "}
+          <b className="text-ink-200">
+            {outSize.w} × {outSize.h}
+          </b>{" "}
+          px in image, GIF, video, sprite-sheet and HTML5 exports (and in the SVG viewBox). The editing
+          stage keeps design-resolution square pixels so drawing and hit-testing stay exact.
+        </p>
         <div className="grid grid-cols-2 gap-3">
           <div>
             <span className="mb-1 block text-[11px] text-ink-400">Colour profile</span>
@@ -226,12 +246,17 @@ function ExportModal() {
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const tok = useRef<Token>({ cancelled: false });
   const vs = videoSupport();
+  const [, bump] = useState(0);
+  const refresh = () => bump((n) => n + 1);
+  const profiles = getState().doc.exportProfiles ?? [];
+  const [batchMsg, setBatchMsg] = useState("");
 
   const single = fmt === "png" || fmt === "jpg" || fmt === "svg";
   const f0 = single || range === "current" ? s.frame : range === "all" ? 0 : Math.max(0, Math.min(total, from) - 1);
   const f1 = single || range === "current" ? s.frame : range === "all" ? total - 1 : Math.max(f0, Math.min(total, to) - 1);
   const n = f1 - f0 + 1;
-  const px = `${Math.round(doc.w * scale)}×${Math.round(doc.h * scale)}`;
+  const fs = frameSize(doc, scale);
+  const px = `${fs.w}×${fs.h}`;
   const fmtInfo = FORMATS.find((f) => f.id === fmt)!;
   const bigWarn = !single && fmt !== "svg-seq" && doc.w * scale * doc.h * scale * n > 400_000_000;
 
@@ -354,6 +379,64 @@ function ExportModal() {
           )}
         </div>
       </div>
+      <div className="mt-3 space-y-1.5 rounded-lg border border-ink-700 p-2.5">
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] uppercase tracking-wide text-ink-400">Export profiles</span>
+          <span className="text-[10px] text-ink-500">{profiles.length} saved</span>
+          <Btn
+            className="ml-auto"
+            disabled={busy}
+            onClick={() => {
+              const name = window.prompt("Profile name", `${fmtInfo.label} ${Math.round(scale * 100)}%`);
+              if (name === null) return;
+              saveExportProfile(name, { format: fmt, scale, from: f0 + 1, to: f1 + 1, transparent, quality });
+              setBatchMsg(`Saved profile “${name.trim() || fmtInfo.label}”`);
+              refresh();
+            }}
+          >
+            Save current settings
+          </Btn>
+          <Btn
+            variant="primary"
+            disabled={busy || profiles.length === 0}
+            onClick={async () => {
+              tok.current = { cancelled: false };
+              setBusy(true);
+              setResult(null);
+              setBatchMsg("Running batch…");
+              const res = await runBatchExport(profiles, (i, total, label) => setBatchMsg(`Exporting ${i + 1}/${total} · ${label}`));
+              setBusy(false);
+              setBatchMsg(res.failed.length ? `${res.ok} exported · failed: ${res.failed.join(" | ")}` : `${res.ok} profile${res.ok === 1 ? "" : "s"} exported`);
+              setResult({ ok: res.failed.length === 0, text: res.failed.length ? `Batch finished with ${res.failed.length} error(s).` : `Batch exported ${res.ok} file${res.ok === 1 ? "" : "s"}. Check your downloads.` });
+            }}
+          >
+            Batch export all
+          </Btn>
+        </div>
+        {profiles.length === 0 && <p className="text-[10px] text-ink-500">Save the current format, range and scale as a profile to build a one-click batch.</p>}
+        {profiles.map((p) => (
+          <div key={p.id} className="flex items-center gap-1.5 rounded bg-ink-850 px-1.5 py-1 text-[10px]">
+            <span className="flex-1 truncate text-ink-200">{p.name}</span>
+            <span className="text-ink-500">{p.format} · {p.from}-{p.to} · {p.scale}×</span>
+            <button
+              className="text-ink-400 hover:text-accent"
+              onClick={() => {
+                setFmt(p.format as Fmt);
+                setScale(p.scale);
+                setTransparent(p.transparent);
+                setQuality(p.quality);
+                setRange("custom");
+                setFrom(Math.max(1, p.from));
+                setTo(Math.min(total, Math.max(p.from, p.to)));
+              }}
+            >
+              load
+            </button>
+            <button className="text-ink-500 hover:text-red-300" onClick={() => { deleteExportProfile(p.id); refresh(); }}>remove</button>
+          </div>
+        ))}
+        {batchMsg && <p className="text-[10px] text-ink-400">{batchMsg}</p>}
+      </div>
     </Modal>
   );
 }
@@ -372,6 +455,42 @@ function ShortcutsModal() {
     } catch {
       /* ignore */
     }
+  };
+
+  // Conflict scan: any combo bound to more than one command (possible after an
+  // imported shortcut file or a hand-edited profile).
+  const bound = new Map<string, string[]>();
+  for (const c of COMMANDS) {
+    const combo = comboFor(c, overrides);
+    if (!combo) continue;
+    bound.set(combo, [...(bound.get(combo) ?? []), c.label]);
+  }
+  const conflicts = [...bound.entries()].filter(([, list]) => list.length > 1);
+
+  const exportShortcuts = () => {
+    const data = JSON.stringify({ version: 1, app: "Animation Studio", shortcuts: overrides }, null, 2);
+    downloadBlob(new Blob([data], { type: "application/json" }), "anistudio-shortcuts.json");
+  };
+
+  const importShortcuts = () => {
+    pickFile(".json", async (f) => {
+      try {
+        const raw = JSON.parse(await f.text()) as { shortcuts?: Record<string, string> };
+        const src = raw.shortcuts ?? (raw as Record<string, string>);
+        const clean: Record<string, string> = {};
+        for (const [id, combo] of Object.entries(src)) {
+          if (typeof combo !== "string") continue;
+          if (!COMMANDS.some((c) => c.id === id)) continue;
+          clean[id] = combo;
+        }
+        const n = Object.keys(clean).length;
+        if (!n) throw new Error("no known commands");
+        save({ ...getState().shortcuts, ...clean });
+        setWarn(`Imported ${n} binding${n === 1 ? "" : "s"} — check the conflict list above.`);
+      } catch (err) {
+        setWarn(`That file is not a shortcut profile (${(err as Error).message}).`);
+      }
+    });
   };
 
   useEffect(() => {
@@ -415,6 +534,20 @@ function ShortcutsModal() {
         <span className="flex items-center gap-1 text-[10px] text-ink-500"><Keyboard size={12} /> click a key, press the new combo · Backspace clears</span>
       </div>
       {warn && <p className="mb-2 rounded bg-amber-500/15 p-2 text-[11px] text-amber-200">{warn}</p>}
+      <div className={cx("mb-2 rounded p-2 text-[11px]", conflicts.length ? "bg-red-500/15 text-red-200" : "bg-emerald-500/10 text-emerald-200")}>
+        {conflicts.length ? (
+          <>
+            <b>{conflicts.length} conflicting binding{conflicts.length === 1 ? "" : "s"}:</b>{" "}
+            {conflicts.map(([combo, list]) => `${combo} → ${list.join(" / ")}`).join(" · ")}
+          </>
+        ) : (
+          "No shortcut conflicts — every combo is bound once."
+        )}
+      </div>
+      <div className="mb-2 flex gap-1.5">
+        <Btn onClick={exportShortcuts}><Download size={12} /> Export shortcuts</Btn>
+        <Btn onClick={importShortcuts}><Upload size={12} /> Import shortcuts</Btn>
+      </div>
       {cats.map((cat) => {
         const list = COMMANDS.filter((c) => c.cat === cat && c.label.toLowerCase().includes(q.toLowerCase()));
         if (!list.length) return null;

@@ -81,8 +81,23 @@ export async function parseProject(text: string): Promise<Doc> {
   }
   d.bg ??= "#ffffff";
   for (const [id, m] of Object.entries(p.media ?? {})) {
-    if (m.type === "image") await registerImage(id, m.name, m.data);
-    else if (m.type === "audio") await registerSound(id, m.name, m.data);
+    const entry = d.media[id];
+    if (!m.data) {
+      // Media record without bytes (stripped project): flag it for relinking.
+      if (entry) entry.missing = true;
+      continue;
+    }
+    try {
+      if (m.type === "image") await registerImage(id, m.name, m.data);
+      else if (m.type === "audio") await registerSound(id, m.name, m.data);
+    } catch {
+      if (entry) entry.missing = true;
+    }
+    if (entry) {
+      const loaded = m.type === "image" ? getImageData(id) : getSoundData(id);
+      if (!loaded) entry.missing = true;
+      else delete entry.missing;
+    }
   }
   const migrated = migrateDoc(d).doc;
   return normalizeScenes(migrated);

@@ -1,5 +1,6 @@
 import type { BitmapObj, BlendMode, CameraState, Doc, Fill, Gradient, Layer, Obj, PatternFill, SymObj, TextObj, WarpMesh } from "../model/types";
-import { buildPath, buildWarpedPath, fontString, localBounds, makeSampler, measureText, objMatrix, shapeToNodes, taperOutline, textLayout, type Rect } from "./geometry";
+import { aspectScale } from "../model/aspect";
+import { buildPath, buildWarpedPath, fontString, lineDir, localBounds, makeSampler, measureText, objMatrix, shapeToNodes, taperOutline, textLayout, type Rect } from "./geometry";
 import { isPatternFill } from "../model/types";
 import { resolveLayer, timelineLength } from "./timeline";
 import { rgbaCss } from "./color";
@@ -501,10 +502,27 @@ function drawCore(ctx: CanvasRenderingContext2D, ob: Obj, info: DrawInfo, o: Ren
       ctx.fillStyle = ob.color;
       (ctx as unknown as { letterSpacing: string }).letterSpacing = ob.ls + "px";
       const L = textLayout(ob);
-      (ctx as { direction?: string }).direction = ob.dir ?? "ltr";
+      (ctx as { direction?: string }).direction = ob.dir === "rtl" ? "rtl" : "ltr";
+      // "auto" turns on per-line direction detection (the browser applies UBA
+      // reordering inside each run, so mixed scripts read correctly).
+      const auto = ob.dir === "auto";
       L.lines.forEach((ln, i) => {
+        if (auto) (ctx as { direction?: string }).direction = lineDir(ob, ln);
         const lx = L.xs[i];
         const yy = L.ys[i];
+        const runs = L.runs[i];
+        if (runs && runs.length) {
+          // Tabbed line: every run is placed on its stop, so alignment is done here.
+          const wLine = L.lineW[i];
+          const start = ob.align === "left" ? lx : ob.align === "center" ? lx - wLine / 2 : lx - wLine;
+          ctx.textAlign = "left";
+          for (const r of runs) ctx.fillText(r.text, start + r.x, yy);
+          if (ob.underline || ob.strike) {
+            ctx.fillRect(start, yy + (ob.strike ? ob.size * 0.45 : ob.size * 0.95), wLine, Math.max(1, ob.size * 0.06));
+          }
+          ctx.textAlign = ob.align;
+          return;
+        }
         ctx.fillText(ln, lx, yy);
         if (ob.underline || ob.strike) {
           const wLine = ctx.measureText(ln).width;
@@ -670,8 +688,10 @@ export function renderFrameToCanvas(
   doc: Doc, frame: number, scale = 1, opts: { transparent?: boolean; clock?: number; canvas?: HTMLCanvasElement; camera?: CameraState | null } = {},
 ): HTMLCanvasElement {
   const c = opts.canvas ?? document.createElement("canvas");
+  // Pixel/display aspect ratio stretches the rendered frame (square = no-op).
+  const [, ay] = aspectScale(doc);
   c.width = Math.max(1, Math.round(doc.w * scale));
-  c.height = Math.max(1, Math.round(doc.h * scale));
+  c.height = Math.max(1, Math.round(doc.h * scale * ay));
   const ctx = c.getContext("2d", { willReadFrequently: true })!;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, c.width, c.height);
@@ -679,7 +699,7 @@ export function renderFrameToCanvas(
     ctx.fillStyle = doc.bg;
     ctx.fillRect(0, 0, c.width, c.height);
   }
-  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.setTransform(scale, 0, 0, scale * ay, 0, 0);
   const cam = opts.camera ?? null;
   if (cam) ctx.transform(...cameraMatrix(cam, doc.w, doc.h));
   renderLayers(ctx, doc.layers, frame, { doc, live: true, clock: opts.clock ?? frame, editor: false, camera: cam });

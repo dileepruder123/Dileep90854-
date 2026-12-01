@@ -1,7 +1,8 @@
 import type { Doc, Fill, Layer, Obj, OvalObj, PathNode, StrokeStyle } from "../model/types";
 import { renderFrameToCanvas, buildItems, symbolFrame, filterString, BLEND_MAP } from "../engine/render";
 import { resolveLayer, timelineLength } from "../engine/timeline";
-import { localBounds, objMatrix, shapeToNodes, mul, IDENT, fontString, taperOutline, textLayout, type Mat, type Rect } from "../engine/geometry";
+import { aspectScale } from "../model/aspect";
+import { detectDir, localBounds, objMatrix, shapeToNodes, mul, IDENT, fontString, taperOutline, textLayout, type Mat, type Rect } from "../engine/geometry";
 import { isPatternFill } from "../model/types";
 import type { PatternFill } from "../model/types";
 import { RUNTIME_JS } from "./runtime";
@@ -345,11 +346,21 @@ export function frameToSVG(doc: Doc, frame: number): string {
     } else if (o.kind === "text") {
       const L = textLayout(o);
       const anchor = o.align === "left" ? "start" : o.align === "center" ? "middle" : "end";
+      // Tab runs are written as separate tspans at their stop positions.
       const tspans = L.lines
-        .map((ln, i) => `<tspan x="${num(L.xs[i] ?? 0)}" y="${num(L.ys[i] ?? 0)}">${esc(ln)}</tspan>`)
+        .map((ln, i) => {
+          const runs = L.runs[i];
+          if (runs && runs.length) {
+            const wLine = L.lineW[i] ?? 0;
+            const start = o.align === "left" ? (L.xs[i] ?? 0) : o.align === "center" ? (L.xs[i] ?? 0) - wLine / 2 : (L.xs[i] ?? 0) - wLine;
+            return runs.map((r) => `<tspan x="${num(start + r.x)}" y="${num(L.ys[i] ?? 0)}">${esc(r.text)}</tspan>`).join("");
+          }
+          return `<tspan x="${num(L.xs[i] ?? 0)}" y="${num(L.ys[i] ?? 0)}">${esc(ln)}</tspan>`;
+        })
         .join("");
+      const anchorAttr = L.runs.some((r) => r.length) ? "start" : anchor;
       const [r, g, b, a] = parseColor(o.color);
-      inner = `<text font-family="${esc(o.font)}" font-size="${o.size}" ${o.bold ? 'font-weight="bold"' : ""} ${o.italic ? 'font-style="italic"' : ""} letter-spacing="${o.ls}" text-anchor="${anchor}" dominant-baseline="hanging" fill="rgb(${r},${g},${b})" fill-opacity="${num(a)}">${tspans}</text>`;
+      inner = `<text font-family="${esc(o.font)}" font-size="${o.size}" ${o.bold ? 'font-weight="bold"' : ""} ${o.italic ? 'font-style="italic"' : ""} letter-spacing="${o.ls}" text-anchor="${anchorAttr}" dominant-baseline="hanging" direction="${o.dir === "rtl" ? "rtl" : o.dir === "auto" ? (detectDir(o.text) === "rtl" ? "rtl" : "ltr") : "ltr"}" unicode-bidi="plaintext" fill="rgb(${r},${g},${b})" fill-opacity="${num(a)}">${tspans}</text>`;
     } else if (o.kind === "bitmap") {
       const data = getImageData(o.assetId);
       inner = data ? `<image href="${data}" x="${num(-o.w / 2)}" y="${num(-o.h / 2)}" width="${num(o.w)}" height="${num(o.h)}"/>` : "";
@@ -458,7 +469,11 @@ export function frameToSVG(doc: Doc, frame: number): string {
     ? `<g transform="matrix(${camM.map(num).join(" ")})">${bodyRaw}</g>`
     : bodyRaw;
   const [r, g, b] = parseColor(doc.bg);
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${doc.w}" height="${doc.h}" viewBox="0 0 ${doc.w} ${doc.h}"><defs>${defs.join("")}</defs><rect width="${doc.w}" height="${doc.h}" fill="rgb(${r},${g},${b})"/>${body}</svg>`;
+  // Pixel aspect: stretch the drawing vertically inside a taller viewBox.
+  const [, ay] = aspectScale(doc);
+  const outH = doc.h * ay;
+  const inner = ay === 1 ? body : `<g transform="scale(1 ${num(ay)})">${body}</g>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${doc.w}" height="${num(outH)}" viewBox="0 0 ${doc.w} ${num(outH)}"><defs>${defs.join("")}</defs><rect width="${doc.w}" height="${num(outH)}" fill="rgb(${r},${g},${b})"/>${inner}</svg>`;
 }
 
 export function exportSVG(doc: Doc, frame: number) {
@@ -598,6 +613,9 @@ export interface VecPrim {
     lines: string[]; x: number; y: number; font: string; color: string;
     size: number; lh: number; ls: number; align: CanvasTextAlign; ul?: boolean; st?: boolean;
     xs?: number[]; ys?: number[]; // per-line placement (indent, paragraph spacing, margins)
+    dir?: "rtl" | "auto"; // paragraph direction for this run of text
+    lw?: number[]; // measured width of each tabbed line
+    runs?: { x: number; text: string }[][]; // tab runs per line (undefined when no tabs)
   };
   src?: string;
   w?: number;
@@ -703,7 +721,9 @@ export function flattenFrame(
         t: {
           lines: L.lines, x: L.xs[0] ?? 0, y: L.ys[0] ?? 0, font: fontString(o), color: o.color,
           size: o.size, lh: o.lh, ls: o.ls, align, ul: o.underline, st: o.strike,
-          xs: L.xs, ys: L.ys,
+          dir: o.dir === "auto" ? "auto" : o.dir === "rtl" ? "rtl" : undefined,
+          xs: L.xs, ys: L.ys, lw: L.lineW,
+          runs: L.runs.some((r) => r.length) ? L.runs : undefined,
         },
       };
       decorate(prim, o);
