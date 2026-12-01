@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "render:demo": "tsx scripts/render-demo.ts",
     "build:site": "node scripts/build-site.mjs",
-    "verify:site": "node scripts/verify-site.mjs"
+    "verify:site": "node scripts/verify-site.mjs",
+    "verify:pointers": "tsx scripts/verify-pointers.ts"
   },
   "dependencies": {
     "clsx": "2.1.1",

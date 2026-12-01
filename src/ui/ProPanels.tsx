@@ -13,7 +13,7 @@ import { BLEND_MODES } from "../engine/render";
 import { samplePropTrack, timelineLength } from "../engine/timeline";
 import { visemeRuns } from "../engine/lipsync";
 import { EASE_PRESETS } from "../engine/easing";
-import { Btn, Check, ColorField, IconBtn, NumField, Row, Select, Slider, cx } from "./common";
+import { Btn, Check, ColorField, IconBtn, NumField, Row, Select, Slider, capturePointer, cx } from "./common";
 import { SymbolThumb, symbolLength } from "./thumbs";
 import { pickFile } from "../commands";
 
@@ -212,13 +212,13 @@ function GraphEditor({ tracks, prop }: { tracks: P.PropTrackView[]; prop: string
         const inSlope = k.inTan ?? secantPrev;
         const outSlope = k.outTan ?? secantNext;
         if (near(xOf(k.frame - dtPrev), yOf(v0 - inSlope * dtPrev))) {
-          e.currentTarget.setPointerCapture(e.pointerId);
+          capturePointer(e);
           beginGesture();
           drag.current = { kind: "in", frame: k.frame };
           return;
         }
         if (near(xOf(k.frame + dtNext), yOf(v0 + outSlope * dtNext))) {
-          e.currentTarget.setPointerCapture(e.pointerId);
+          capturePointer(e);
           beginGesture();
           drag.current = { kind: "out", frame: k.frame };
           return;
@@ -230,7 +230,7 @@ function GraphEditor({ tracks, prop }: { tracks: P.PropTrackView[]; prop: string
       if (typeof k.value !== "number") continue;
       if (near(xOf(k.frame), yOf(k.value))) {
         setSelKey(k.frame);
-        e.currentTarget.setPointerCapture(e.pointerId);
+        capturePointer(e);
         beginGesture();
         drag.current = { kind: "key", frame: k.frame };
         return;

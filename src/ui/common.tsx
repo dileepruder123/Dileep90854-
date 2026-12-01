@@ -1,3 +1,4 @@
+import { diagLog } from "../diagnostics";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import { beginGesture, endGesture } from "../store";
@@ -6,6 +7,36 @@ import { alphaOf, hex6, withAlpha } from "../engine/color";
 export const cx = (...a: (string | false | null | undefined)[]) => a.filter(Boolean).join(" ");
 
 // ---------------------------------------------------------------- NumField
+/**
+ * Pointer capture is an optimisation (keeps a drag alive when the cursor leaves the element),
+ * but the call is not free of failure: Safari and stale pointer ids throw `NotFoundError` /
+ * `InvalidPointerId`. Because capture used to be called bare inside `onPointerDown`, that
+ * exception aborted the handler and the drag never started — the tool "did nothing".
+ * Capturing is therefore best-effort and can never break a gesture.
+ */
+export function capturePointer(e: { currentTarget?: EventTarget | null; target?: EventTarget | null; pointerId?: number } | null | undefined) {
+  const el = (e?.currentTarget ?? e?.target) as (Element & { setPointerCapture?: (id: number) => void }) | null;
+  if (!el?.setPointerCapture) return;
+  try {
+    el.setPointerCapture(e?.pointerId ?? 0);
+  } catch {
+    noteCaptureFailure();
+  }
+}
+
+let captureFailures = 0;
+function noteCaptureFailure() {
+  captureFailures++;
+  if (captureFailures === 1) {
+    // One line is enough: the gesture still works, we only lose capture outside the element.
+    try {
+      diagLog.warn("pointer", "setPointerCapture is unavailable here — dragging inside the element still works");
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 export function NumField({
   label, value, onChange, step = 1, min, max, suffix, className, decimals = 2, disabled, title,
 }: {
@@ -42,7 +73,7 @@ export function NumField({
           className="min-w-4 shrink-0 cursor-ew-resize text-[11px] font-medium text-ink-400 hover:text-accent"
           onPointerDown={(e) => {
             e.preventDefault();
-            (e.target as HTMLElement).setPointerCapture(e.pointerId);
+            capturePointer(e);
             drag.current = { x: e.clientX, v: value };
             beginGesture();
           }}

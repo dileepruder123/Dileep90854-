@@ -13,7 +13,7 @@ import { applyBrushPreset, deleteBrushPreset, saveBrushPreset, splitClipAtPlayhe
 import { usePrefs } from "../prefs";
 import type { Fill, Obj, Tween } from "../model/types";
 import * as P from "../advanced";
-import { Btn, Check, ColorField, NumField, Row, Section, Select, Slider, cx } from "./common";
+import { Btn, Check, ColorField, NumField, Row, Section, Select, Slider, capturePointer, cx } from "./common";
 import { SymbolThumb, symbolLength } from "./thumbs";
 const FONTS = [
   "Inter, system-ui, sans-serif", "Arial, Helvetica, sans-serif", "Georgia, serif", "'Times New Roman', serif",
@@ -91,7 +91,7 @@ function BezierEditor({ tw }: { tw: Tween }) {
           strokeWidth={1.5}
           className="cursor-grab"
           onPointerDown={(e) => {
-            (e.target as Element).setPointerCapture(e.pointerId);
+            capturePointer(e);
             drag.current = i as 0 | 1;
             beginGesture();
           }}

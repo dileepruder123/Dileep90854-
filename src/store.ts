@@ -54,7 +54,8 @@ export interface Workspace {
   tab1: "properties" | "library";
   tab2:
     | "color" | "swatches" | "align" | "transform" | "history" | "scenes"
-    | "motion" | "rig" | "camera" | "frames" | "filters" | "scripts" | "warp" | "lipsync" | "trace" | "a11y" | "view";
+    | "motion" | "rig" | "camera" | "frames" | "filters" | "scripts" | "warp" | "lipsync" | "trace" | "a11y" | "view"
+    | "diagnostics";
   // Panel docking: the secondary panel stack lives in the right column (default)
   // or as its own column to the left of the stage, with its own width.
   panel2Dock?: "right" | "left";

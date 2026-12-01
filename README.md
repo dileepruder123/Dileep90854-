@@ -18,6 +18,7 @@ Other scripts:
 npm run build        # single-file dist/index.html (everything inlined, open it directly)
 npm run build:site   # same build copied to site/animate-studio.html — the one-file website
 npm run verify:site  # boots the built site headlessly and checks it renders
+npm run verify:pointers # drags with the shape tools in jsdom (regression: pointer capture)
 npm test             # 83 node:test cases
 npm run typecheck    # tsc --noEmit
 npm run render:demo  # headless render of the demo project → output/*.png, demo.gif, demo-frame.svg
@@ -39,6 +40,7 @@ npm run render:demo  # headless render of the demo project → output/*.png, dem
 | `tests/` | `node:test` suites (engine, model, integration) |
 | `scripts/render-demo.ts` | headless demo render |
 | `site/animate-studio.html` | the whole editor as ONE self-contained website file (open it, no server) |
+| `docs/TROUBLESHOOTING.md` | request log, “tools do nothing”, capabilities, self tests |
 | `docs/` | `CONCEPT_STATUS.md` (audit), `FEATURE_MATRIX.md`, `PARITY_AUDIT.md`, `ROADMAP.md`, `PHASE6/7/8.md`, `COMPLETION.md`, `CHANGES.md` |
 
 ## Keyboard primer
@@ -48,6 +50,15 @@ npm run render:demo  # headless render of the demo project → output/*.png, dem
 `F8` convert to symbol · `Ctrl+Enter` Test Movie · `Ctrl+Shift+E` Export ·
 `Ctrl+Z` / `Ctrl+Y` undo/redo. Full list: Edit ▸ Keyboard Shortcuts (with conflict
 detection and JSON import/export).
+
+## When something looks broken
+
+- The dev server now prints **every request** (`200 GET /src/App.tsx 1ms`, and
+  `404 … no such module` when Vite's SPA fallback hides a broken import).
+- **Window ▸ Diagnostics** (`Ctrl+Alt+D`) counts pointer presses, checks browser
+  capabilities, names refused edits and can render the frame or insert a rectangle as a
+  self-test.
+- Full guide: `docs/TROUBLESHOOTING.md`.
 
 ## Honesty notes
 

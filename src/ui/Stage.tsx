@@ -22,8 +22,9 @@ import { meshCells, nodeIndex } from "../engine/warp";
 import { activeScene, sceneBackground, transitionAlpha } from "../engine/scenes";
 import { nudgeWarpPoint, paintSkinWeight } from "../advanced";
 import { mkOval, mkPath, mkRect, mkStar, node } from "../model/factory";
-import { openContextMenu, cx, IconBtn } from "./common";
+import { IconBtn, capturePointer, cx, openContextMenu } from "./common";
 import { fontString, measureText } from "../engine/geometry";
+import { notePointer } from "../diagnostics";
 import { rgbaCss } from "../engine/color";
 void _bp;
 const RULER = 18;
@@ -1061,8 +1062,9 @@ export default function Stage() {
     if (e.button === 2) return;
     const s = getState();
     const [sx, sy] = local(e);
+    notePointer("down", `${e.pointerType} @ ${Math.round(sx)},${Math.round(sy)} · ${s.tool}`);
     const el = e.currentTarget;
-    const cap = () => el.setPointerCapture(e.pointerId);
+    const cap = () => capturePointer({ currentTarget: el, pointerId: e.pointerId });
     if (s.editingText) return;
     // pan
     if (e.button === 1 || space.current || s.tool === "hand") {
@@ -1445,6 +1447,7 @@ export default function Stage() {
   }
   // ------------------------------------------------------------------ pointer move
   function onMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    notePointer("move");
     const s = getState();
     const [sx, sy] = local(e);
     const p = toCtx(sx, sy, s);
@@ -1687,6 +1690,7 @@ export default function Stage() {
   }
   // ------------------------------------------------------------------ pointer up
   function onUp(e: React.PointerEvent<HTMLCanvasElement>) {
+    notePointer("up");
     const dr = drag.current;
     drag.current = null;
     pv.current.snapX = pv.current.snapY = undefined;

@@ -7,6 +7,7 @@ import { playAudioFrom, stopAudio } from "./engine/audio";
 import { clearRecovery, pushHistory, writeRecovery } from "./io/project";
 import { getPrefs } from "./prefs";
 import MenuBar from "./ui/MenuBar";
+import { DiagnosticsPanel } from "./ui/Diagnostics";
 import Toolbar from "./ui/Toolbar";
 import Stage from "./ui/Stage";
 import Timeline from "./ui/Timeline";
@@ -20,7 +21,7 @@ import {
 } from "./ui/ProPanels";
 import StartScreen from "./ui/StartScreen";
 import Modals from "./ui/Modals";
-import { ContextMenuHost, cx } from "./ui/common";
+import { ContextMenuHost, capturePointer, cx } from "./ui/common";
 import { Info } from "lucide-react";
 
 function persistWs() {
@@ -37,7 +38,7 @@ function Resizer({ dir, onDrag }: { dir: "h" | "v"; onDrag: (delta: number) => v
     <div
       className={cx("z-20 shrink-0 bg-ink-700/60 transition-colors hover:bg-accent", dir === "h" ? "h-[3px] cursor-row-resize" : "w-[3px] cursor-col-resize")}
       onPointerDown={(e) => {
-        e.currentTarget.setPointerCapture(e.pointerId);
+        capturePointer(e);
         start.current = dir === "h" ? e.clientY : e.clientX;
       }}
       onPointerMove={(e) => {
@@ -77,6 +78,7 @@ const PANEL2_TABS = [
   { id: "motion", label: "Motion" }, { id: "rig", label: "Rig" }, { id: "camera", label: "Camera" },
   { id: "frames", label: "Frames" }, { id: "filters", label: "Filters" }, { id: "scripts", label: "Scripts" },
   { id: "warp", label: "Warp" }, { id: "lipsync", label: "Lip Sync" }, { id: "trace", label: "Trace" }, { id: "a11y", label: "A11y" },
+  { id: "diagnostics", label: "Diagnostics" },
 ] as const;
 
 function Panel2Body({ tab }: { tab: Workspace["tab2"] }) {
@@ -99,6 +101,7 @@ function Panel2Body({ tab }: { tab: Workspace["tab2"] }) {
       {tab === "lipsync" && <LipSyncPanel />}
       {tab === "trace" && <TracePanel />}
       {tab === "a11y" && <A11yPanel />}
+      {tab === "diagnostics" && <DiagnosticsPanel />}
     </>
   );
 }

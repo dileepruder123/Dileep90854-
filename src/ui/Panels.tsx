@@ -12,7 +12,7 @@ import { isGradientFill, isPatternFill } from "../model/types";
 import { mkPatternFill } from "../model/factory";
 import { getImageData } from "../engine/assets";
 import { deleteColorSet, saveColorSet, setColorSetColors } from "../completion";
-import { Btn, Check, ColorField, IconBtn, NumField, Row, Select, cx } from "./common";
+import { Btn, Check, ColorField, IconBtn, NumField, Row, Select, capturePointer, cx } from "./common";
 import { downloadBlob } from "../io/project";
 import { pickFile } from "../commands";
 
@@ -76,7 +76,7 @@ function ColorPicker({ value, onChange }: { value: string; onChange: (c: string)
         className="relative h-28 w-full cursor-crosshair touch-none overflow-hidden rounded"
         style={{ background: `linear-gradient(to top,#000,transparent),linear-gradient(to right,#fff,hsl(${hsv[0]},100%,50%))` }}
         onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
+          capturePointer(e);
           beginGesture();
           pick(e);
         }}
@@ -172,7 +172,7 @@ function GradientEditor({ g, onChange }: { g: Gradient; onChange: (g: Gradient) 
             style={{ left: `calc(${s.o * 100}% )` }}
             onPointerDown={(e) => {
               e.stopPropagation();
-              e.currentTarget.setPointerCapture(e.pointerId);
+              capturePointer(e);
               dragIdx.current = i;
               setSelIdx(i);
               beginGesture();

@@ -62,7 +62,7 @@ export const togglePlay = () => {
   set({ playing: !s.playing });
 };
 
-function openTab(tab: "motion" | "rig" | "camera" | "frames" | "filters" | "scripts" | "trace" | "a11y") {
+function openTab(tab: "motion" | "rig" | "camera" | "frames" | "filters" | "scripts" | "trace" | "a11y" | "diagnostics") {
   set((s) => ({ ws: { ...s.ws, showRight: true, showPanel2: true, tab2: tab } }));
 }
 
@@ -288,6 +288,7 @@ export const COMMANDS: Cmd[] = [
   { id: "win.frames", label: "Frame Picker", cat: "Window", run: () => openTab("frames") },
   { id: "win.filters", label: "Filters", cat: "Window", run: () => openTab("filters") },
   { id: "win.scripts", label: "Scripts", cat: "Window", run: () => openTab("scripts") },
+  { id: "win.diagnostics", label: "Diagnostics", cat: "Window", key: "Ctrl+Alt+D", run: () => openTab("diagnostics") },
   { id: "win.trace", label: "Image Trace", cat: "Window", run: () => openTab("trace") },
   { id: "win.a11y", label: "Accessibility", cat: "Window", run: () => openTab("a11y") },
   { id: "help.about", label: "About Animation Studio", cat: "Help", run: () => set({ modal: "about" }) },

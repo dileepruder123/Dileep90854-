@@ -104,6 +104,16 @@ This file records every change made on top of the original upload (`d4b525b` —
   traced back into vector rings → real paths; ink bottle for strokes.
 - Fixed two shortcut collisions (`Ctrl+Shift+V`, `Y`) and added unique-binding tests.
 
+### Diagnostics & observability (post-integration, `src/diagnostics.ts`, `ui/Diagnostics.tsx`)
+- **Request log** in `vite.config.ts`: one terminal line per request, plus a warning when Vite’s
+  SPA fallback answers a missing module with `index.html` + 200.
+- **Diagnostics panel** (Window ▸ Diagnostics, `Ctrl+Alt+D`): pointer counters that separate
+  “no input reaches the canvas” from “the edit was refused”, capability checks, an event log,
+  and two self tests (render the frame; insert a rectangle through the model).
+- **Refusals are no longer silent**: locked/hidden/audio-layer edits log and toast.
+- **Crash screen** in `main.tsx`: a render error shows the stack and the log instead of a blank page.
+- Tests: `tests/diagnostics.test.ts` (7 cases) → suite at 90.
+
 ### Final integration pass (`e0699ac`) — no new phase number
 - **Colour sets** in the document (`Doc.colorSets`) with Swatches-panel chips.
 - **Brush presets** (`Prefs.brushPresets`) + real **stroke spacing** option.

@@ -24,6 +24,7 @@ import {
   booleanRings, expandFill, expandStroke, nodesToRing, ringsToNodes, unionRings, type Ring,
 } from "./engine/boolean";
 import { worldToBoneSpace } from "./engine/rig";
+import { diagLog, noteGesture, noteTool } from "./diagnostics";
 
 export { beginGesture, endGesture, undo, redo };
 const clone = <T,>(v: T): T => structuredClone(v);
@@ -32,7 +33,18 @@ export const stageSize = { w: 800, h: 500 };
 
 // ------------------------------------------------------------------ tools & styling
 export function setTool(tool: ToolId) {
+  noteTool(tool);
+  diagLog.info("tool", tool);
   set({ tool, editingText: null });
+}
+
+/**
+ * A refused edit. Every silent no-op that a user can trigger goes through here, so the
+ * Diagnostics panel can explain "the tool did nothing" instead of leaving it a mystery.
+ */
+function reject(msg: string) {
+  diagLog.warn("edit", msg);
+  toast(msg);
 }
 
 function isShape(o: Obj): o is ShapeObj {
@@ -221,15 +233,17 @@ export function updateSelected(label: string, fn: (o: Obj) => void) {
 export function addObjects(objs: Obj[], label = "Add") {
   const s = getState();
   const l = activeLayer(s);
-  if (!l || l.type === "audio") return toast("Select a regular layer first");
-  if (l.locked) return toast("The active layer is locked");
-  if (!l.visible) return toast("The active layer is hidden");
+  if (!l || l.type === "audio") return reject("Select a regular layer first");
+  if (l.locked) return reject(`Layer “${l.name}” is locked — unlock it to draw`);
+  if (!l.visible) return reject(`Layer “${l.name}” is hidden — show it to draw`);
   mutateLayers(label, (layers) => {
     const L = layers.find((x) => x.id === l.id)!;
     const kf = editableKeyframe(L, s.frame);
     kf.objs.push(...objs);
   });
   set({ selIds: objs.map((o) => o.id) });
+  noteGesture(label);
+  diagLog.info("edit", `${label}: ${objs.length} object(s) added to “${l.name}” at frame ${s.frame + 1}`);
 }
 
 export function deleteSelected() {
