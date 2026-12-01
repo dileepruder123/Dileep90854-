@@ -48,6 +48,29 @@ export interface A11yMeta {
   tabIndex: number; // keyboard tab order (-1 = not focusable)
 }
 
+/**
+ * Asset Warp mesh: a regular grid laid over the object's local bounds. `pts`
+ * holds the displaced node positions (row-major, (cols+1)*(rows+1) entries);
+ * the rest grid is the rect x/y/w/h, so the mesh is fully described and
+ * survives saving/undo without extra state.
+ */
+export interface WarpMesh {
+  cols: number;
+  rows: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  pts: { x: number; y: number }[];
+}
+
+/** Linear-blend skin binding: per-node weights for one bone plus its rest pose. */
+export interface SkinBind {
+  boneId: string;
+  weights: number[];
+  rest: { x: number; y: number; angle: number };
+}
+
 export interface BaseObj {
   id: string;
   name?: string;
@@ -78,6 +101,9 @@ export interface BaseObj {
   instanceName?: string; // script-accessible instance name
   script?: string; // object-level script (runs in Test Movie / published output)
   a11y?: A11yMeta;
+  // --- v3 (all optional) ---
+  warp?: WarpMesh; // Asset Warp deform mesh
+  skin?: SkinBind[]; // soft (per-node weighted) bone binding on path objects
 }
 
 export interface StrokeStyle {

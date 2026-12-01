@@ -55,10 +55,22 @@ exporters (spritesheet, editable HTML5) ──► Export modal
   Frame-by-Frame", "Reverse Frames" (mirrors spans, tweens and property keys).
 - Remaining: frame markers/comments UI, shape-hint on-canvas node picking.
 
-## Phase 4 — Character animation (slices in this build)
+## Phase 4 — Character animation — COMPLETE
 - `src/engine/rig.ts`: FK, two-bone IK, CCD IK, angle constraints, pose keyframes.
 - Rig panel: create/delete bones, parent, length/angle, IK target solve, pose save.
-- Remaining: Asset Warp mesh, auto lip-sync (waveform→viseme mapper is Phase 6).
+- `src/engine/warp.ts`: Asset Warp mesh (3×3 default, up to 12×12), piecewise-bilinear
+  deformation of anchors and Bézier handles. Mesh overlay + point dragging on stage
+  (`warpEdit`), Warp panel (add/reset/remove/regrid), and the deformed outline is what
+  SVG, sprite sheets, video and published HTML5 output draw — vectors stay vectors.
+- `src/engine/lipsync.ts`: audio → viseme track. Per frame RMS energy + zero-crossing
+  rate, hold/min-run quantisation, 10 visemes (AI/E/O/U/MBP/FV/L/WQ/ETC/REST).
+  `createMouthSymbols` builds editable mouth artwork, `lipSyncGenerate` writes a
+  keyframed "Lip Sync" symbol-instance layer above the audio clip.
+- `src/engine/skin.ts`: soft skinning. Distance envelope weights per path node
+  (4 bones max, normalised), smoothing, and a stage weight painter (`weightPaint`,
+  colour-coded node dots). Deformation is a pure function of the pose, so it undoes.
+- Honest boundary: lip-sync is amplitude/tilt classification, not phoneme recognition;
+  warp is a single mesh per object (no pins/depth layers).
 
 ## Phase 5 — Camera & visual systems (slices in this build)
 - Camera state in doc + `RenderOpts.camera` transform + Camera panel + keyframeable
@@ -159,7 +171,7 @@ exporters (spritesheet, editable HTML5) ──► Export modal
 - Phase 2: **done** (booleans, merge drawing, stroke→fill, selection filters,
   brush taper/pressure, gradient handles, lasso touch/contain).
 - Phase 3: full Graph Editor tangents, per-property easing curves, shape-hint editing.
-- Phase 4: Asset Warp mesh solver, auto lip-sync viseme mapping, weight painting.
+- Phase 4: *done in build 4* (Asset Warp, lip-sync, weight painting).
 - Phase 5: genuine WebGL renderer, 3D transforms, bevel/gradient filters.
 - Phase 6: video import, layered PSD import, audio clip split/join UI, library folders UI.
 - Phase 7: runtime event system (mouse/keyboard/touch) in published output, components.

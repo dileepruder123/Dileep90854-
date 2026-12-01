@@ -7,7 +7,7 @@ import { checkSyntax, runScript } from "../src/engine/script";
 import { samplePropTrack, resolveLayer, insertKeyframe, cutRange, keyAt } from "../src/engine/timeline";
 import { applyEase } from "../src/engine/easing";
 import type { Bone, Doc, Layer, Obj } from "../src/model/types";
-import { makeDoc, mkBone, mkLayer, mkRect, mkTween } from "../src/model/factory";
+import { makeDoc, mkBone, mkLayer, mkPath, mkRect, mkTween } from "../src/model/factory";
 import { normalizeScenes } from "../src/model/scenes";
 
 const bone = (p: Partial<Bone>): Bone => mkBone(p);
@@ -295,4 +295,154 @@ test("shape hints: a shape tween morphs hinted nodes towards their partners", as
   // a.nodes[0] (0,0) is hinted to b.nodes[2] (110,10) → mid = (55, 5)
   assert.equal(mid.nodes[0].x, 55);
   assert.equal(mid.nodes[0].y, 5);
+});
+
+// ------------------------------------------------------------------ asset warp
+test("warp: a rest mesh does not move any point", async () => {
+  const { makeWarpMesh, warpPoint, warpIsDeformed } = await import("../src/engine/warp");
+  const m = makeWarpMesh({ x: -50, y: -25, w: 100, h: 50 }, 4, 2);
+  assert.equal(m.pts.length, 15);
+  assert.equal(warpIsDeformed(m), false);
+  const p = warpPoint(m, { x: 10, y: -5 });
+  assert.ok(Math.abs(p.x - 10) < 1e-9 && Math.abs(p.y + 5) < 1e-9);
+});
+
+test("warp: moving a grid point drags the artwork inside that cell", async () => {
+  const { makeWarpMesh, setWarpNode, warpPoint, warpIsDeformed, nodeIndex } = await import("../src/engine/warp");
+  const m = makeWarpMesh({ x: 0, y: 0, w: 100, h: 100 }, 2, 2);
+  // pull the centre node (a shared corner of all four cells) 20px to the right
+  const moved = setWarpNode(m, nodeIndex(m, 1, 1), 70, 50);
+  assert.equal(warpIsDeformed(moved), true);
+  const centre = warpPoint(moved, { x: 50, y: 50 });
+  assert.ok(Math.abs(centre.x - 70) < 1e-9, `centre should follow the node, got ${centre.x}`);
+  // and a corner of the mesh stays put
+  const corner = warpPoint(moved, { x: 0, y: 0 });
+  assert.ok(Math.abs(corner.x) < 1e-9 && Math.abs(corner.y) < 1e-9);
+});
+
+test("warp: bezier handles are carried along with their anchor", async () => {
+  const { makeWarpMesh, setWarpNode, warpNodes, nodeIndex } = await import("../src/engine/warp");
+  const m = makeWarpMesh({ x: 0, y: 0, w: 100, h: 100 }, 2, 2);
+  const bent = setWarpNode(m, nodeIndex(m, 1, 1), 70, 50);
+  const nodes = warpNodes([{ x: 50, y: 50, ix: -10, iy: 0, ox: 10, oy: 0 }], bent);
+  assert.ok(Math.abs(nodes[0].x - 70) < 1e-9, "anchor follows the moved grid node");
+  // the handle is mapped through the same cell (+x stays +x, length is rescaled)
+  assert.ok(nodes[0].ox > 0 && Math.abs(nodes[0].oy) < 1e-6, "handle keeps its direction");
+  assert.notEqual(nodes[0].ox, 10, "handle length follows the cell distortion");
+});
+
+test("warp: the warped outline reaches SVG export", async () => {
+  const { makeWarpMesh, setWarpNode, nodeIndex } = await import("../src/engine/warp");
+  const doc = makeDoc({ name: "W", w: 200, h: 200, fps: 24 });
+  const path = mkPath(100, 100, ring([[0, 0], [20, 0], [20, 20], [0, 20]]), true, { fill: "#ff0000" });
+  const m = makeWarpMesh({ x: -40, y: -40, w: 80, h: 80 }, 2, 2);
+  const warped = { ...path, warp: setWarpNode(m, nodeIndex(m, 1, 1), 60, 40) };
+  const layer = (objs: Obj[]) => [{ ...mkLayer("L"), keys: [{ id: "k", start: 0, len: 5, objs, tween: null, label: "", action: "" }] }];
+  const { frameToSVG } = await import("../src/io/exporters");
+  const plain = frameToSVG({ ...doc, layers: layer([path]) }, 0);
+  doc.layers = layer([warped]);
+  const bent = frameToSVG(doc, 0);
+  assert.ok(bent.includes("<path"));
+  assert.notEqual(plain, bent, "warp must change the exported geometry");
+  const nums = (d: string) => (d.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+  const maxOf = (svg: string) => Math.max(...nums(svg.match(/ d="([^"]+)"/)?.[1] ?? ""));
+  assert.ok(maxOf(bent) > maxOf(plain), `warped coordinates should reach further (${maxOf(bent)} vs ${maxOf(plain)})`);
+});
+
+test("warp: reset restores every node to the rest grid", async () => {
+  const { makeWarpMesh, setWarpNode, resetWarpMesh, warpIsDeformed, nodeIndex } = await import("../src/engine/warp");
+  const m = makeWarpMesh({ x: 0, y: 0, w: 40, h: 40 }, 3, 3);
+  const bent = setWarpNode(m, nodeIndex(m, 2, 1), 90, 20);
+  assert.equal(warpIsDeformed(bent), true);
+  assert.equal(warpIsDeformed(resetWarpMesh(bent)), false);
+});
+
+// -------------------------------------------------------------------- lip sync
+test("lip sync: silence maps to REST and loud noise maps to an open viseme", async () => {
+  const { analyzeVisemes } = await import("../src/engine/lipsync");
+  const sr = 8000;
+  const quiet = new Float32Array(sr).fill(0);
+  const quietTrack = analyzeVisemes(quiet, sr, { fps: 24 });
+  assert.ok(quietTrack.every((t) => t.viseme === "REST"), "all-silence track should be REST");
+
+  const loud = new Float32Array(sr);
+  for (let i = 0; i < loud.length; i++) loud[i] = Math.sin((i / 8) * Math.PI * 2) * 0.8;
+  const loudTrack = analyzeVisemes(loud, sr, { fps: 24 });
+  const perFrame = Math.round(sr / 24);
+  assert.equal(loudTrack.length, Math.ceil(sr / perFrame));
+  assert.ok(loudTrack.some((t) => t.viseme !== "REST"), "a steady tone must produce mouth shapes");
+  assert.ok(!loudTrack.some((t) => t.viseme === "REST"));
+});
+
+test("lip sync: viseme duration is quantised into frame runs", async () => {
+  const { analyzeVisemes, visemeRuns } = await import("../src/engine/lipsync");
+  const sr = 8000;
+  const s = new Float32Array(sr); // 1 second ≈ 24 frames at 24fps
+  for (let i = 0; i < sr / 2; i++) s[i] = Math.sin((i / 6) * Math.PI * 2) * 0.9; // voiced half
+  const runs = visemeRuns(analyzeVisemes(s, sr, { fps: 24, hold: 2, minRun: 2 }));
+  assert.ok(runs.length >= 2, `expected voiced + rest runs, got ${runs.length}`);
+  assert.equal(runs[runs.length - 1].viseme, "REST", "the silent tail should end in REST");
+  assert.ok(runs.every((r) => r.len >= 1));
+  const perFrame = Math.round(sr / 24);
+  const total = runs.reduce((n, r) => n + r.len, 0);
+  assert.equal(total, Math.ceil(sr / perFrame));
+});
+
+// ----------------------------------------------------------------- soft skin
+test("skin: envelope weights fall off with distance and sum to one", async () => {
+  const { computeWeights, distanceToBone } = await import("../src/engine/skin");
+  const a = { id: "a", x: 0, y: 0, angle: 0, length: 100 };
+  const b = { id: "b", x: 0, y: 100, angle: 0, length: 100 };
+  assert.equal(distanceToBone(50, 0, a), 0);
+  assert.equal(distanceToBone(50, 20, a), 20);
+  const w = computeWeights([{ x: 10, y: 5 }, { x: 10, y: 95 }], [a, b], { falloff: 2 });
+  const near = w.find((x) => x.boneId === "a")!;
+  assert.ok(near.weights[0] > 0.9, "the node next to bone A is dominated by A");
+  assert.ok(near.weights[1] < 0.1, "and barely touched by bone B");
+  for (let i = 0; i < 2; i++) {
+    const total = w.reduce((s, x) => s + x.weights[i], 0);
+    assert.ok(Math.abs(total - 1) < 1e-6, "weights form a partition of unity");
+  }
+});
+
+test("skin: rotating one bone bends only the nodes it owns", async () => {
+  const { makeBinds, restFromJoints, skinNodes } = await import("../src/engine/skin");
+  const rest = [
+    { id: "a", x: 0, y: 0, angle: 0, length: 100 },
+    { id: "b", x: 100, y: 0, angle: 0, length: 100 },
+  ];
+  const binds = makeBinds(
+    [
+      { boneId: "a", weights: [1, 1, 0, 0] },
+      { boneId: "b", weights: [0, 0, 1, 1] },
+    ],
+    rest,
+  );
+  const nodes = [
+    { x: 10, y: 0, ix: 0, iy: 0, ox: 0, oy: 0 },
+    { x: 50, y: 0, ix: 0, iy: 0, ox: 0, oy: 0 },
+    { x: 150, y: 0, ix: 0, iy: 0, ox: 0, oy: 0 },
+    { x: 190, y: 0, ix: 0, iy: 0, ox: 0, oy: 0 },
+  ];
+  const posed = rest.map((p) => (p.id === "b" ? { ...p, angle: 90 } : p));
+  const out = skinNodes(nodes, binds, posed);
+  assert.ok(Math.abs(out[0].x - 10) < 1e-6 && Math.abs(out[0].y) < 1e-6, "bone A nodes stay put");
+  // bone B rotates 90° about (100,0): (150,0) → (100,50)
+  assert.ok(Math.abs(out[2].x - 100) < 1e-6 && Math.abs(out[2].y - 50) < 1e-6, "bone B nodes rotate");
+  void restFromJoints;
+});
+
+test("skin: weights can be smoothed and stay normalised", async () => {
+  const { normalizeWeights, smoothWeights } = await import("../src/engine/skin");
+  const binds = [
+    { boneId: "a", weights: [1, 0, 0, 1], rest: { x: 0, y: 0, angle: 0 } },
+    { boneId: "b", weights: [0, 1, 1, 0], rest: { x: 0, y: 0, angle: 0 } },
+  ];
+  const sm = smoothWeights(binds, true, 1);
+  assert.ok(sm[0].weights[1] > 0, "smoothing bleeds influence into the next node");
+  const n = normalizeWeights(sm);
+  for (let i = 0; i < 4; i++) {
+    const total = n.reduce((s, b) => s + b.weights[i], 0);
+    assert.ok(Math.abs(total - 1) < 1e-6);
+  }
 });

@@ -10,6 +10,7 @@ import { cameraAnimated, cameraLayer } from "../engine/camera";
 import { bonesAtFrame, solveFK } from "../engine/rig";
 import { BLEND_MODES } from "../engine/render";
 import { samplePropTrack, timelineLength } from "../engine/timeline";
+import { visemeRuns } from "../engine/lipsync";
 import { EASE_PRESETS } from "../engine/easing";
 import { Btn, Check, ColorField, IconBtn, NumField, Row, Select, Slider, cx } from "./common";
 import { SymbolThumb, symbolLength } from "./thumbs";
@@ -483,6 +484,9 @@ export function RigPanel() {
   const [ikY, setIkY] = useState(0);
   const [poseName, setPoseName] = useState("");
   const bound = P.boundBoneList();
+  const weightPaint = useStore((s) => s.weightPaint);
+  const weightBrush = useStore((s) => s.weightBrush);
+  const skin = useMemo(() => P.skinSummary(), [doc, selIds]);
 
   const setBone = (patch: Partial<Bone>) => sel && P.updateBone(sel.id, patch);
 
@@ -549,6 +553,34 @@ export function RigPanel() {
             </p>
           </div>
         )}
+        <div className="space-y-1.5 rounded border border-ink-700 p-2">
+          <div className="text-[10px] font-semibold uppercase text-ink-400">Soft skin (weights)</div>
+          <Row>
+            <Btn onClick={() => P.bindSoftSkin()}>Bind path</Btn>
+            <Btn variant="ghost" onClick={() => P.smoothSoftSkin(2)}>Smooth</Btn>
+            <Btn variant="danger" onClick={P.unbindSoftSkin}>Unbind</Btn>
+          </Row>
+          <Row>
+            <Btn active={weightPaint} onClick={P.toggleWeightPaint}>Paint weights</Btn>
+            <NumField
+              label="Brush"
+              value={weightBrush}
+              min={0}
+              max={100}
+              decimals={0}
+              onChange={(v) => set({ weightBrush: Math.max(0, Math.min(1, v / 100)) })}
+            />
+          </Row>
+          {skin && (
+            <div className="rounded bg-ink-850 p-2 text-[10px] leading-relaxed text-ink-400">
+              {skin.painted}/{skin.nodes} nodes weighted · bones: {skin.bones.join(", ")}
+            </div>
+          )}
+          <p className="text-[9px] leading-relaxed text-ink-500">
+            Distance-based envelope weights are assigned on bind. Turn on <b>Paint weights</b> and drag over the green node
+            dots to push influence toward the selected bone; the rest of the blend is renormalised automatically.
+          </p>
+        </div>
         <div className="space-y-1.5 rounded border border-ink-700 p-2">
           <div className="text-[10px] font-semibold uppercase text-ink-400">Poses</div>
           <Row>
@@ -984,3 +1016,134 @@ export function SceneSettings() {
 
 // ------------------------------------------------------------------ unused icon guard
 export const PRO_PANEL_ICONS = { Film, Copy };
+
+// ------------------------------------------------------------------ asset warp
+export function WarpPanel() {
+  const doc = useStore((s) => s.doc);
+  const selIds = useStore((s) => s.selIds);
+  const warpEdit = useStore((s) => s.warpEdit);
+  const obj = useMemo(
+    () => doc.layers.flatMap((l) => l.keys.flatMap((k) => k.objs)).find((o) => o.id === selIds[0]) ?? null,
+    [doc, selIds],
+  );
+  const mesh = obj?.warp ?? null;
+  const deformable = !!obj && obj.kind !== "text" && obj.kind !== "symbol";
+
+  return (
+    <div className="flex h-full min-h-0 flex-col text-[11px] text-ink-200">
+      <Head>Asset Warp</Head>
+      <div className="min-h-0 flex-1 space-y-2 overflow-auto p-2">
+        {!deformable ? (
+          <Hint>Select a shape or bitmap on stage, then add a warp mesh. Warp bends the artwork by moving a grid of points — paths stay vectors and images bend cell by cell.</Hint>
+        ) : (
+          <>
+            <div className="flex items-center justify-between text-[10px] text-ink-400">
+              <span className="truncate">{obj!.kind} · {obj!.name || obj!.id.slice(0, 6)}</span>
+              <span>{mesh ? `${mesh.cols}×${mesh.rows} mesh` : "no mesh"}</span>
+            </div>
+            {!mesh ? (
+              <Row>
+                <Btn onClick={() => P.addWarp(3, 3)}>Add 3×3 warp</Btn>
+                <Btn variant="ghost" onClick={() => P.addWarp(4, 4)}>4×4</Btn>
+              </Row>
+            ) : (
+              <>
+                <Row>
+                  <Btn active={warpEdit} onClick={P.toggleWarpEdit}>{warpEdit ? "Editing mesh" : "Edit mesh"}</Btn>
+                  <Btn variant="ghost" onClick={P.resetWarp}>Reset</Btn>
+                  <Btn variant="danger" onClick={P.removeWarp}>Remove</Btn>
+                </Row>
+                <Row>
+                  <NumField label="Cols" value={mesh.cols} min={1} max={12} decimals={0} onChange={(v) => P.setWarpGrid(v, mesh.rows)} />
+                  <NumField label="Rows" value={mesh.rows} min={1} max={12} decimals={0} onChange={(v) => P.setWarpGrid(mesh.cols, v)} />
+                </Row>
+                <Hint>
+                  Drag the white mesh points on stage while <b>Edit mesh</b> is on. Changing the grid resolution resets the deform.
+                  To animate a warp, insert a keyframe and move the points in each pose.
+                </Hint>
+                <div className="text-[10px] text-ink-500">{warpEdit ? "Mesh editing active — mesh points are draggable." : "Turn on Edit mesh to drag points."}</div>
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------- lip sync
+export function LipSyncPanel() {
+  const doc = useStore((s) => s.doc);
+  const frame = useStore((s) => s.frame);
+  const lipTrack = useStore((s) => s.lipTrack);
+  const selIds = useStore((s) => s.selIds);
+  const clips = useMemo(() => P.audioClipsInDoc(), [doc]);
+  const [soundId, setSoundId] = useState<string>("");
+  const active = clips.find((c) => c.clip.soundId === soundId) ?? clips[0];
+  const runs = useMemo(() => (lipTrack ? visemeRuns(lipTrack) : []), [lipTrack]);
+  const sel = useMemo(
+    () => doc.layers.flatMap((l) => l.keys.flatMap((k) => k.objs)).find((o) => o.id === selIds[0]) ?? null,
+    [doc, selIds],
+  );
+
+  return (
+    <div className="flex h-full min-h-0 flex-col text-[11px] text-ink-200">
+      <Head>Lip Sync</Head>
+      <div className="min-h-0 flex-1 space-y-2 overflow-auto p-2">
+        {!clips.length ? (
+          <Hint>Import an audio file and add it to the timeline (File ▸ Import, then drag it onto an audio layer). The analyser reads the waveform locally and maps each frame to a mouth shape.</Hint>
+        ) : (
+          <>
+            <Select
+              value={active?.clip.soundId ?? ""}
+              onChange={(v) => setSoundId(v)}
+              options={clips.map((c) => ({
+                v: c.clip.soundId,
+                l: `${c.clip.id.slice(0, 5)} · ${c.buffer ? `${c.buffer.duration.toFixed(1)}s` : "decoding…"}`,
+              }))}
+            />
+            <Row>
+              <Btn onClick={() => P.lipSyncAnalyse(active?.clip.soundId)}>Analyse</Btn>
+              <Btn variant="ghost" onClick={P.createMouthSymbols}>Mouth shapes</Btn>
+            </Row>
+            {lipTrack ? (
+              <>
+                <div className="rounded bg-ink-850 p-2 text-[10px] text-ink-400">
+                  {runs.length} visemes · frames {lipTrack[0]?.frame}–{lipTrack[lipTrack.length - 1]?.frame}
+                </div>
+                <Row>
+                  <Btn
+                    onClick={() =>
+                      P.lipSyncGenerate(sel ? { x: sel.x, y: sel.y, sx: sel.sx, sy: sel.sy } : undefined)
+                    }
+                  >
+                    Generate layer
+                  </Btn>
+                  <Btn variant="ghost" onClick={P.clearLipTrack}>Discard</Btn>
+                </Row>
+                <div className="grid grid-cols-2 gap-1">
+                  {Array.from(new Set(runs.map((r) => r.viseme))).map((v) => (
+                    <div key={v} className="rounded bg-ink-850 px-1.5 py-1 text-[10px] text-ink-300">
+                      {v} <span className="text-ink-500">×{runs.filter((r) => r.viseme === v).length}</span>
+                    </div>
+                  ))}
+                </div>
+                <Hint>
+                  “Generate layer” builds a <b>Lip Sync</b> layer of symbol-instance keyframes — one per viseme run — placed at{" "}
+                  {sel ? "the selected object" : "stage centre"}. Edit or retime the keyframes like any others.
+                </Hint>
+              </>
+            ) : (
+              <Hint>
+                Analyse turns energy + zero-crossing rate into 10 visemes (AI, E, O, U, MBP, FV, L, WQ, ETC, REST).
+                Create the matching “Mouth AI … Mouth REST” symbols first, or let Generate make them for you.
+              </Hint>
+            )}
+            <Btn variant="danger" onClick={P.clearLipSync}>Remove lip-sync layer</Btn>
+            <div className="text-[10px] text-ink-500">Playhead frame {frame}</div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

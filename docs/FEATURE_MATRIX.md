@@ -9,8 +9,10 @@
 > scripts (isolated runner), accessibility metadata, Image Trace, sprite-sheet export,
 > Vector HTML5 publishing, preferences, rigging/motion/audio workspaces.
 > See `docs/ROADMAP.md` → “Implementation progress (build 2)” for the full list and the
-> remaining gaps (boolean/merge shapes, Asset Warp, lip-sync, WebGL/3D, video import,
-> MP4, panel docking).
+> remaining gaps (WebGL/3D, video import, PSD/AI import, MP4, panel docking).
+>
+> **Build 4:** Asset Warp meshes (vector, exported to SVG/published output), auto
+> lip-sync (waveform → viseme keyframes), soft-skin weight painting.
 
 _Original audit follows._
 
@@ -94,14 +96,15 @@ Status key: **Complete** = works end-to-end (saved, rendered, exported).
 | Property keyframes (per-property) with tangents + per-segment bezier | Complete | `PropKey.outTan/inTan/bez`, `samplePropTrack`, `advanced.setPropKey/movePropKey/setPropTangent/setPropSegmentEase` |
 | Motion Editor / graph editor (per-property curves, draggable keys & tangents, scrub, linear/smooth, segment easing presets) | Complete | `ProPanels.GraphEditor`, `MotionPanel` track rows |
 | Motion presets | Complete | `advanced.save/apply/import/exportMotionPresets` |
-| Frame Picker | Missing → **Phase 3** | graphic `loop/first` exists, no picker UI |
+| Frame Picker | Complete | `ProPanels.FramePickerPanel` |
 
 ## F. Rigging / camera / 3D
 | Feature | Status | Evidence |
 |---|---|---|
-| Bone tool, FK/IK, constraints, poses | Missing → **Phase 4** | — |
-| Asset Warp / Puppet Warp | Missing → **Phase 4** | — |
-| Auto lip-sync | Missing → **Phase 4** | audio waveform exists (`assets.ts` peaks) |
+| Bone tool, FK/IK, constraints, poses | Complete | `engine/rig.ts` (`solveFK`/`solveCCD`/`solveTwoBone`), `RigPanel` |
+| Asset Warp / Puppet Warp | Complete | `engine/warp.ts`, stage mesh editing (`Stage` warp drags), `WarpPanel`, `mod.addWarp` |
+| Auto lip-sync | Complete | `engine/lipsync.ts` (RMS + zero-crossing → 10 visemes), `LipSyncPanel`, `mod.lipAnalyse`/`mod.lipGenerate` |
+| Soft skin / weight painting | Complete | `engine/skin.ts` (envelope weights, smoothing, painter), `RigPanel` soft-skin section |
 | Camera tool / layer / keyframes | Missing → **Phase 5** | — |
 | 3D transforms / 360° VR | External | needs WebGL framework; not faked |
 

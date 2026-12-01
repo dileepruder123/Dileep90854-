@@ -1,9 +1,10 @@
-import type { BlendMode, CameraState, Doc, Fill, Layer, Obj, SymObj } from "../model/types";
-import { buildPath, fontString, localBounds, measureText, objMatrix, type Rect } from "./geometry";
+import type { BitmapObj, BlendMode, CameraState, Doc, Fill, Layer, Obj, SymObj, WarpMesh } from "../model/types";
+import { buildPath, fontString, localBounds, measureText, objMatrix, type Rect, buildWarpedPath } from "./geometry";
 import { resolveLayer, timelineLength } from "./timeline";
 import { rgbaCss } from "./color";
 import { getImage } from "./assets";
 import { applyRigToObjs } from "./rig";
+import { nodeIndex } from "./warp";
 
 export interface RenderOpts {
   doc: Doc;
@@ -265,6 +266,49 @@ export function fillStyleFor(ctx: CanvasRenderingContext2D, f: Fill, b: Rect): s
   return g;
 }
 
+/**
+ * Draw a bitmap through its warp mesh: every grid cell is clipped to its
+ * deformed quad and the matching source slice is drawn with an affine map, so
+ * images bend with the mesh instead of being sheared as a whole.
+ */
+function drawWarpedBitmap(ctx: CanvasRenderingContext2D, ob: BitmapObj, m: WarpMesh, img: CanvasImageSource) {
+  const b = localBounds(ob, null);
+  const sw = b.w || 1;
+  const sh = b.h || 1;
+  const cellW = sw / m.cols;
+  const cellH = sh / m.rows;
+  const natW = (img as HTMLImageElement).naturalWidth || sw;
+  const natH = (img as HTMLImageElement).naturalHeight || sh;
+  for (let j = 0; j < m.rows; j++) {
+    for (let i = 0; i < m.cols; i++) {
+      const p00 = m.pts[nodeIndex(m, i, j)];
+      const p10 = m.pts[nodeIndex(m, i + 1, j)];
+      const p01 = m.pts[nodeIndex(m, i, j + 1)];
+      const p11 = m.pts[nodeIndex(m, i + 1, j + 1)];
+      if (!p00 || !p10 || !p01 || !p11) continue;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(p00.x, p00.y);
+      ctx.lineTo(p10.x, p10.y);
+      ctx.lineTo(p11.x, p11.y);
+      ctx.lineTo(p01.x, p01.y);
+      ctx.closePath();
+      ctx.clip();
+      const ax = (p10.x - p00.x) / cellW;
+      const ay = (p10.y - p00.y) / cellW;
+      const bx = (p01.x - p00.x) / cellH;
+      const by = (p01.y - p00.y) / cellH;
+      ctx.transform(ax, ay, bx, by, p00.x, p00.y);
+      ctx.drawImage(
+        img,
+        (natW * i) / m.cols, (natH * j) / m.rows, natW / m.cols, natH / m.rows,
+        0, 0, cellW, cellH,
+      );
+      ctx.restore();
+    }
+  }
+}
+
 function drawCore(ctx: CanvasRenderingContext2D, ob: Obj, info: DrawInfo, o: RenderOpts, alpha: number) {
   ctx.save();
   ctx.transform(...objMatrix(ob));
@@ -305,6 +349,10 @@ function drawCore(ctx: CanvasRenderingContext2D, ob: Obj, info: DrawInfo, o: Ren
     }
     case "bitmap": {
       const img = getImage(ob.assetId);
+      if (img && ob.warp) {
+        drawWarpedBitmap(ctx, ob, ob.warp, img);
+        break;
+      }
       if (info.outline) {
         ctx.lineWidth = hair;
         ctx.strokeStyle = info.color;
@@ -317,7 +365,7 @@ function drawCore(ctx: CanvasRenderingContext2D, ob: Obj, info: DrawInfo, o: Ren
       break;
     }
     default: {
-      const path = buildPath(ob);
+      const path = ob.warp ? buildWarpedPath(ob) : buildPath(ob);
       if (!path) break;
       if (info.outline) {
         ctx.lineWidth = hair;

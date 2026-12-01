@@ -1,4 +1,5 @@
 import type { Doc, Obj, PathNode, ShapeObj, TextObj } from "../model/types";
+import { warpShapeRings } from "./warp";
 import { node } from "../model/factory";
 
 export type Mat = [number, number, number, number, number, number];
@@ -297,6 +298,20 @@ export function buildPath(o: Obj): Path2D | null {
 }
 
 /** Convert primitive shapes into editable bezier path objects. */
+/**
+ * Path2D for a shape, run through its Asset Warp mesh when it has one. The
+ * mesh is a piecewise-bilinear map, so warped output stays vector geometry.
+ */
+export function buildWarpedPath(o: ShapeObj): Path2D | null {
+  if (!o.warp) return buildPath(o);
+  const { nodes, closed } = shapeToNodes(o);
+  const w = warpShapeRings({ nodes, holes: o.kind === "path" ? o.holes : undefined }, o.warp);
+  const p = new Path2D();
+  nodesToPath(w.nodes, closed, p);
+  for (const h of w.holes ?? []) nodesToPath(h, true, p);
+  return p;
+}
+
 export function shapeToNodes(o: ShapeObj): { nodes: PathNode[]; closed: boolean } {
   switch (o.kind) {
     case "path":
@@ -424,7 +439,7 @@ export function hitObject(o: Obj, px: number, py: number, doc: Doc | null, tol: 
     const b = localBounds(o, doc);
     return lx >= b.x - lt && lx <= b.x + b.w + lt && ly >= b.y - lt && ly <= b.y + b.h + lt;
   }
-  const path = buildPath(o);
+  const path = o.warp ? buildWarpedPath(o) : buildPath(o);
   if (!path) return false;
   const c = hitCtx();
   if (o.fill && c.isPointInPath(path, lx, ly)) return true;

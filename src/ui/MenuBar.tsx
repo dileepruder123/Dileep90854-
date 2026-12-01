@@ -31,6 +31,8 @@ export default function MenuBar() {
   const hasSel = useStore((s) => s.selIds.length > 0);
   const hasClip = useStore((s) => s.clipObjs.length > 0);
   const mergeDrawing = useStore((s) => !!s.doc.meta?.mergeDrawing);
+  const warpEdit = useStore((s) => s.warpEdit);
+  const weightPaint = useStore((s) => s.weightPaint);
 
   useEffect(() => {
     if (!open) return;
@@ -85,6 +87,9 @@ export default function MenuBar() {
       c("mod.union"), c("mod.subtract"), c("mod.intersect"), c("mod.exclude"), SEP,
       c("mod.strokeToFill"), c("mod.expandFill"), c("mod.contractFill"), SEP,
       c("mod.mergeDrawing", { checked: mergeDrawing }), SEP,
+      c("mod.addWarp"), c("mod.warpEdit", { checked: warpEdit }), c("mod.resetWarp"), c("mod.removeWarp"), SEP,
+      c("mod.bindSkin"), c("mod.smoothSkin"), c("mod.weightPaint", { checked: weightPaint }), c("mod.unbindSkin"), SEP,
+      c("mod.mouthShapes"), c("mod.lipAnalyse"), c("mod.lipGenerate"), c("mod.lipClear"), SEP,
       c("mod.front"), c("mod.forward"), c("mod.backward"), c("mod.back"), SEP,
       c("mod.flipH"), c("mod.flipV"), SEP,
       c("tl.removeFrame"), c("tl.clearKey"), c("tl.copyFrames"), c("tl.cutFrames"), c("tl.pasteFrames"),

@@ -2,6 +2,8 @@
 // Pure math — no DOM — so it is unit-testable in Node.
 
 import type { Bone, Obj, Rig } from "../model/types";
+import { skinNodes, type PoseNode } from "./skin";
+import { apply, invert, objMatrix } from "./geometry";
 
 export interface Joint {
   bone: Bone;
@@ -193,10 +195,42 @@ export function boneWorld(rig: Rig | undefined, boneId: string, frame: number): 
  * values stay in bone space, so this is non-destructive and fully reversible.
  */
 export function applyRigToObjs(objs: Obj[], rig: Rig | undefined, frame: number): Obj[] {
-  if (!rig || !rig.bones.length || !objs.some((o) => o.boneId)) return objs;
+  if (!rig || !rig.bones.length) return objs;
+  const skinned = objs.some((o) => o.skin?.length);
+  if (!skinned && !objs.some((o) => o.boneId)) return objs;
   const joints = solveFK(bonesAtFrame(rig, frame));
+  if (skinned) {
+    const poses: PoseNode[] = joints.map((j) => ({
+      id: j.bone.id, x: j.x, y: j.y, angle: j.worldAngle, length: j.bone.length,
+    }));
+    objs = objs.map((o) => {
+      // Soft binding deforms the path itself, so it replaces rigid binding.
+      if (!o.skin?.length || o.kind !== "path") return o;
+      const skin = o.skin.map((b) => ({ ...b, rest: { ...b.rest } }));
+      // Pose joints live in world space, so lift the nodes out of object space,
+      // deform them, and put them back — the object transform keeps applying.
+      const M = objMatrix(o);
+      const inv = invert(M);
+      const world = o.nodes.map((n) => {
+        const a = apply(M, n.x, n.y);
+        const i = apply(M, n.x + n.ix, n.y + n.iy);
+        const h = apply(M, n.x + n.ox, n.y + n.oy);
+        return { x: a[0], y: a[1], ix: i[0] - a[0], iy: i[1] - a[1], ox: h[0] - a[0], oy: h[1] - a[1] };
+      });
+      const deformed = skinNodes(world, skin, poses);
+      const local = inv
+        ? deformed.map((n) => {
+            const a = apply(inv, n.x, n.y);
+            const i = apply(inv, n.x + n.ix, n.y + n.iy);
+            const h = apply(inv, n.x + n.ox, n.y + n.oy);
+            return { x: a[0], y: a[1], ix: i[0] - a[0], iy: i[1] - a[1], ox: h[0] - a[0], oy: h[1] - a[1] };
+          })
+        : deformed;
+      return { ...o, nodes: local };
+    });
+  }
   return objs.map((o) => {
-    if (!o.boneId) return o;
+    if (!o.boneId || o.skin?.length) return o;
     const j = joints.find((it) => it.bone.id === o.boneId);
     if (!j) return o;
     const a = (j.worldAngle * Math.PI) / 180;

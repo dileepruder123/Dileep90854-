@@ -3,9 +3,10 @@
 // image trace and scene settings. Everything writes through the store, so
 // undo/redo, autosave and .anistudio saving apply to all of it.
 import type {
-  A11yMeta, Bone, CameraState, Doc, DocMeta, FilterDef, Keyframe, Layer, MotionPreset, Obj, PropKey, RigPose, Scene, Tween,
+  A11yMeta, AudioClip, Bone, CameraState, Doc, DocMeta, FilterDef, Keyframe, Layer, MotionPreset, Obj, PathObj, PropKey,
+  RigPose, Scene, StrokeStyle, Tween,
 } from "./model/types";
-import { mkBone, mkCamera, mkKeyframe, mkLayer, mkPath, mkTween, uid } from "./model/factory";
+import { mkBone, mkCamera, mkKeyframe, mkLayer, mkOval, mkPath, mkRect, mkSymbol, mkSymbolInstance, mkTween, uid } from "./model/factory";
 import {
   activeLayer, curLayers, curLength, getState, mutate, mutateLayers, selectedObjs, set, toast,
 } from "./store";
@@ -16,6 +17,11 @@ import { getImageData, registerImage } from "./engine/assets";
 import { traceImage, type TraceOptions } from "./engine/trace";
 import { checkSyntax, runScript } from "./engine/script";
 import { downloadBlob } from "./io/project";
+import { apply, localBounds, objMatrix } from "./engine/geometry";
+import { makeWarpMesh, nudgeWarpNode, resetWarpMesh } from "./engine/warp";
+import { VISEMES, analyzeVisemes, visemeRuns, type Viseme } from "./engine/lipsync";
+import { getSound } from "./engine/assets";
+import { computeWeights, makeBinds, restFromJoints, smoothWeights } from "./engine/skin";
 
 const clone = <T,>(v: T): T => structuredClone(v);
 
@@ -291,6 +297,101 @@ function withTween(fn: (tw: Tween) => void, label = "Shape Hints") {
     if (!kf?.tween) return;
     fn(kf.tween);
   });
+}
+
+const LIP_LAYER_NAME = "Lip Sync";
+
+// ------------------------------------------------------------------ asset warp
+/** Shapes that can hold a warp mesh (bitmaps included; text/symbols excluded). */
+function warpCandidates(): Obj[] {
+  const s = getState();
+  return selectedObjs(s).filter((o) => o.kind !== "text" && o.kind !== "symbol");
+}
+
+export function addWarp(cols = 3, rows = 3) {
+  const objs = warpCandidates();
+  if (!objs.length) return toast("Select a shape or bitmap to warp first");
+  const s = getState();
+  mutateLayers("Add Warp", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      for (const o of kf.objs) {
+        if (!objs.some((c) => c.id === o.id)) continue;
+        const b = localBounds(o, s.doc);
+        o.warp = makeWarpMesh(b, cols, rows);
+      }
+    }
+  });
+  set({ warpEdit: true });
+  toast(`Warp mesh added (${cols}×${rows}) — drag the mesh points on stage`);
+}
+
+export function removeWarp() {
+  const objs = warpCandidates().filter((o) => o.warp);
+  if (!objs.length) return toast("That selection has no warp mesh");
+  const s = getState();
+  mutateLayers("Remove Warp", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      for (const o of kf.objs) {
+        if (objs.some((c) => c.id === o.id)) delete o.warp;
+      }
+    }
+  });
+  set({ warpEdit: false });
+}
+
+export function resetWarp() {
+  const objs = warpCandidates().filter((o) => o.warp);
+  if (!objs.length) return toast("That selection has no warp mesh");
+  const s = getState();
+  mutateLayers("Reset Warp", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      for (const o of kf.objs) {
+        if (o.warp && objs.some((c) => c.id === o.id)) o.warp = resetWarpMesh(o.warp);
+      }
+    }
+  });
+}
+
+/** Rebuild the grid at a new resolution (keeps the mesh bounds, clears deform). */
+export function setWarpGrid(cols: number, rows: number) {
+  const objs = warpCandidates().filter((o) => o.warp);
+  if (!objs.length) return toast("That selection has no warp mesh");
+  const s = getState();
+  mutateLayers("Warp Grid", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      for (const o of kf.objs) {
+        if (!o.warp || !objs.some((c) => c.id === o.id)) continue;
+        const { x, y, w, h } = o.warp;
+        o.warp = makeWarpMesh({ x, y, w, h }, cols, rows);
+      }
+    }
+  });
+}
+
+/** Move one mesh point (stage drag); `dx/dy` are deltas in local space. */
+export function nudgeWarpPoint(objId: string, idx: number, dx: number, dy: number) {
+  const s = getState();
+  mutateLayers("Warp", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      for (const o of kf.objs) {
+        if (o.id === objId && o.warp) o.warp = nudgeWarpNode(o.warp, idx, dx, dy);
+      }
+    }
+  });
+}
+
+export function toggleWarpEdit() {
+  set({ warpEdit: !getState().warpEdit });
 }
 
 // ---------------------------------------------------------------- shape hints
@@ -1028,4 +1129,239 @@ export function setWorkArea(start: number, end: number) {
   mutate("Work Area", (d) => {
     d.workArea = { start: Math.max(0, Math.min(start, end)), end: Math.max(start, end) };
   });
+}
+
+// ------------------------------------------------------------------- lip sync
+/** Simple mouth artwork per viseme, drawn around the origin so instances place cleanly. */
+function mouthArt(v: Viseme): Obj[] {
+  const line = (w: number, h: number) => mkOval(0, 0, w, h, { fill: null, stroke: "#241a1a", sw: 3, strokeStyle: { width: 3, cap: "round" } as StrokeStyle });
+  const lip = (w: number, h: number, fill = "#7a2b2b") => mkOval(0, 0, w, h, { fill });
+  switch (v) {
+    case "AI": return [lip(56, 44), mkOval(0, 0, 40, 26, { fill: "#20100f" })];
+    case "E": return [lip(50, 30), mkOval(0, 0, 38, 12, { fill: "#20100f" })];
+    case "O": return [lip(34, 38), mkOval(0, 0, 20, 22, { fill: "#20100f" })];
+    case "U": return [lip(24, 26), mkOval(0, 0, 12, 14, { fill: "#20100f" })];
+    case "MBP": return [lip(46, 12), line(46, 1)];
+    case "FV": return [lip(46, 20), mkRect(0, -4, 34, 5, { fill: "#f6f2ea" }), line(40, 4)];
+    case "L": return [lip(40, 28), mkOval(0, 2, 30, 14, { fill: "#20100f" }), mkRect(0, -6, 12, 10, { fill: "#c4566a" })];
+    case "WQ": return [lip(20, 22), line(16, 10)];
+    case "ETC": return [lip(38, 22), mkOval(0, 0, 26, 10, { fill: "#20100f" })];
+    default: return [mkPath(0, 0, [{ x: -22, y: 0, ix: -8, iy: -6, ox: 8, oy: -6 }, { x: 22, y: 0, ix: -8, iy: 6, ox: 8, oy: 6 }], true, { fill: "#7a2b2b" })];
+  }
+}
+
+/** Create one graphic symbol per viseme ("Mouth AI" … "Mouth REST"). */
+export function createMouthSymbols() {
+  const created: string[] = [];
+  mutate("Create Mouth Symbols", (d) => {
+    for (const v of VISEMES) {
+      const name = `Mouth ${v}`;
+      if (Object.values(d.symbols).some((sym) => sym.name === name)) continue;
+      const sym = mkSymbol(name, "graphic");
+      sym.layers[0].keys[0].objs = mouthArt(v);
+      d.symbols[sym.id] = sym;
+      created.push(name);
+    }
+  });
+  toast(created.length ? `Created ${created.length} mouth symbols` : "Mouth symbols already exist");
+}
+
+function visemeSymbolMap(doc: Doc): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const sym of Object.values(doc.symbols)) {
+    const m = /mouth\s*[·-]?\s*(AI|E|O|U|MBP|FV|L|WQ|ETC|REST)$/i.exec(sym.name.trim());
+    if (m) map[m[1].toUpperCase()] = sym.id;
+  }
+  return map;
+}
+
+/** Audio clips that lip-sync can listen to, in timeline order. */
+export function audioClipsInDoc(): { layerId: string; clip: AudioClip; buffer: AudioBuffer | null }[] {
+  const s = getState();
+  const out: { layerId: string; clip: AudioClip; buffer: AudioBuffer | null }[] = [];
+  for (const l of s.doc.layers) {
+    if (l.type !== "audio") continue;
+    for (const c of l.clips) out.push({ layerId: l.id, clip: c, buffer: getSound(c.soundId)?.buffer ?? null });
+  }
+  return out.sort((a, b) => a.clip.start - b.clip.start);
+}
+
+/** Analyse the chosen (or first) audio clip; results land in `lipTrack`. */
+export function lipSyncAnalyse(soundId?: string) {
+  const s = getState();
+  const clips = audioClipsInDoc();
+  if (!clips.length) return toast("Add an audio clip to the timeline first");
+  const pick = (soundId ? clips.find((c) => c.clip.soundId === soundId) : clips[0]) ?? clips[0];
+  const buf = pick.buffer;
+  if (!buf) return toast("That clip is still decoding — try again in a moment");
+  const track = analyzeVisemes(buf.getChannelData(0), buf.sampleRate, {
+    fps: s.doc.fps,
+    floor: 0.05,
+    hold: 2,
+    minRun: 2,
+  });
+  const offset = Math.round(pick.clip.start - (pick.clip.inPoint ?? 0) * s.doc.fps);
+  const shifted = track.map((t) => ({ ...t, frame: t.frame + offset })).filter((t) => t.frame >= 0);
+  const runs = visemeRuns(shifted);
+  set({ lipTrack: shifted, lipClipId: pick.clip.id });
+  toast(`Analysed ${pick.clip.id.slice(0, 4)}… → ${runs.length} visemes over ${shifted.length} frames`);
+}
+
+export function clearLipTrack() {
+  set({ lipTrack: null, lipClipId: null });
+}
+
+/** Build a "Lip Sync" layer of symbol instances from the analysed track. */
+export function lipSyncGenerate(anchor?: { x: number; y: number; sx: number; sy: number }) {
+  const s = getState();
+  const track = s.lipTrack;
+  if (!track || !track.length) return toast("Analyse an audio clip first");
+  let map = visemeSymbolMap(s.doc);
+  if (!Object.keys(map).length) {
+    createMouthSymbols();
+    map = visemeSymbolMap(getState().doc);
+  }
+  const runs = visemeRuns(track);
+  const place = anchor ?? { x: s.doc.w / 2, y: s.doc.h / 2, sx: 1, sy: 1 };
+  const total = runs.reduce((n, r) => Math.max(n, r.start + r.len), 1);
+  mutateLayers("Generate Lip Sync", (layers, d) => {
+    // replace a previous generated layer so re-running is idempotent
+    const old = layers.findIndex((l) => l.name === LIP_LAYER_NAME);
+    if (old >= 0) layers.splice(old, 1);
+    const layer = mkLayer(LIP_LAYER_NAME, "normal", Math.max(total, 1), layers.length);
+    layer.keys = [];
+    let placed = 0;
+    for (const run of runs) {
+      const symId = map[run.viseme];
+      if (!symId) continue;
+      const inst = mkSymbolInstance(place.x, place.y, symId);
+      inst.sx = place.sx;
+      inst.sy = place.sy;
+      layer.keys.push(mkKeyframe(run.start, run.len, [inst]));
+      placed++;
+    }
+    if (!layer.keys.length) return;
+    const audioIdx = layers.findIndex((l) => l.id === s.lipClipId || (l.type === "audio" && l.clips.some((c) => c.id === s.lipClipId)));
+    layers.splice(audioIdx >= 0 ? audioIdx : 0, 0, layer);
+    void d;
+  });
+  const made = getState().doc.layers.find((l) => l.name === LIP_LAYER_NAME);
+  set({ activeLayerId: made?.id ?? s.activeLayerId, lipTrack: null, lipClipId: null });
+  toast(`Lip sync layer built from ${runs.length} visemes`);
+}
+
+export function clearLipSync() {
+  mutateLayers("Clear Lip Sync", (layers) => {
+    for (let i = layers.length - 1; i >= 0; i--) if (layers[i].name === LIP_LAYER_NAME) layers.splice(i, 1);
+  });
+  toast("Removed generated lip-sync layer");
+}
+
+// ----------------------------------------------------------------- soft skin
+/** World-space pose of every bone at the playhead. */
+function currentPoses() {
+  const s = getState();
+  const rig = s.doc.rig;
+  if (!rig?.bones.length) return [];
+  return restFromJoints(solveFK(bonesAtFrame(rig, s.frame)));
+}
+
+/** Bind the selected paths to the skeleton with distance-based node weights. */
+export function bindSoftSkin(falloff = 2) {
+  const s = getState();
+  const poses = currentPoses();
+  if (!poses.length) return toast("Add a bone to the rig first");
+  const paths = selectedObjs(s).filter((o): o is PathObj => o.kind === "path" && o.nodes.length > 1);
+  if (!paths.length) return toast("Select a path with at least two nodes");
+  let bound = 0;
+  mutateLayers("Bind Soft Skin", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      for (const o of kf.objs) {
+        if (o.kind !== "path" || !paths.some((p) => p.id === o.id)) continue;
+        const M = objMatrix(o);
+        const world = o.nodes.map((n) => {
+          const p = apply(M, n.x, n.y);
+          return { x: p[0], y: p[1] };
+        });
+        const w = computeWeights(world, poses, { falloff });
+        if (!w.length) continue;
+        o.skin = smoothWeights(makeBinds(w, poses), true, 1);
+        bound++;
+      }
+    }
+  });
+  if (bound) {
+    set({ weightPaint: true });
+    toast(`Soft-bound ${bound} path${bound > 1 ? "s" : ""} to ${poses.length} bones — paint weights on stage`);
+  }
+}
+
+export function unbindSoftSkin() {
+  const s = getState();
+  mutateLayers("Unbind Soft Skin", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      for (const o of kf.objs) if (o.id && s.selIds.includes(o.id)) delete o.skin;
+    }
+  });
+  set({ weightPaint: false });
+  toast("Soft skin removed");
+}
+
+/** Smooth (blur) the stored weights a few more times. */
+export function smoothSoftSkin(iterations = 1) {
+  const s = getState();
+  mutateLayers("Smooth Weights", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      for (const o of kf.objs) {
+        if (o.kind !== "path" || !o.skin?.length || !s.selIds.includes(o.id)) continue;
+        o.skin = smoothWeights(o.skin, true, iterations);
+      }
+    }
+  });
+}
+
+/**
+ * Paint one node's weight for a bone (0..1) and renormalise the rest, so the
+ * blend always stays a partition of unity.
+ */
+export function paintSkinWeight(objId: string, nodeIndex: number, boneId: string, value: number) {
+  const s = getState();
+  const clamped = Math.max(0, Math.min(1, value));
+  mutateLayers("Paint Weights", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      for (const o of kf.objs) {
+        if (o.id !== objId || o.kind !== "path" || !o.skin?.length) continue;
+        const bind = o.skin.find((b) => b.boneId === boneId);
+        if (!bind) continue;
+        bind.weights[nodeIndex] = clamped;
+        const rest = o.skin.filter((b) => b !== bind);
+        const other = rest.reduce((sum, b) => sum + (b.weights[nodeIndex] ?? 0), 0);
+        if (rest.length && other > 1e-4) {
+          const scale = (1 - clamped) / other;
+          for (const b of rest) b.weights[nodeIndex] = (b.weights[nodeIndex] ?? 0) * scale;
+        }
+      }
+    }
+  });
+}
+
+export function toggleWeightPaint() {
+  set({ weightPaint: !getState().weightPaint });
+}
+
+/** Weights of the selected path, for the rig panel readout. */
+export function skinSummary(): { objId: string; bones: string[]; nodes: number; painted: number } | null {
+  const s = getState();
+  const o = selectedObjs(s).find((x) => x.kind === "path" && x.skin?.length);
+  if (!o || o.kind !== "path" || !o.skin) return null;
+  const painted = o.nodes.filter((_, i) => o.skin!.some((b) => (b.weights[i] ?? 0) > 0.01)).length;
+  return { objId: o.id, bones: o.skin.map((b) => s.doc.rig?.bones.find((x) => x.id === b.boneId)?.name ?? "?"), nodes: o.nodes.length, painted };
 }

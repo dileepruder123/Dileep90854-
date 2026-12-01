@@ -10,6 +10,7 @@ import { getImageData, getSound, audioCtx } from "../engine/assets";
 import { makeZip } from "./zip";
 import { encodeGif } from "./gif";
 import { downloadBlob, safeName } from "./project";
+import { warpShapeRings } from "../engine/warp";
 
 export interface Token {
   cancelled: boolean;
@@ -201,6 +202,17 @@ function nodesD(nodes: PathNode[], closed: boolean): string {
 }
 
 function shapeD(o: Exclude<Obj, { kind: "text" | "symbol" | "bitmap" }>): { d: string; evenodd: boolean } {
+  if (o.warp) {
+    // Asset Warp: emit the deformed outline so SVG and the published player
+    // match the stage exactly (vector, not a raster fallback).
+    const s = shapeToNodes(o);
+    const w = warpShapeRings({ nodes: s.nodes, holes: o.kind === "path" ? o.holes : undefined }, o.warp);
+    const holes = w.holes ?? [];
+    return {
+      d: nodesD(w.nodes, s.closed) + holes.map((h) => nodesD(h, true)).join(""),
+      evenodd: true,
+    };
+  }
   if (o.kind === "oval") {
     const full = Math.abs(o.a1 - o.a0) >= 359.99;
     const ik = Math.max(0, Math.min(99, o.inner)) / 100;

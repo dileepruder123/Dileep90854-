@@ -13,7 +13,8 @@ import Library from "./ui/Library";
 import ScenePanel from "./ui/ScenePanel";
 import { AlignPanel, ColorPanel, HistoryPanel, SwatchesPanel, TransformPanel } from "./ui/Panels";
 import {
-  A11yPanel, CameraPanel, FiltersPanel, FramePickerPanel, MotionPanel, RigPanel, ScriptPanel, TracePanel,
+  A11yPanel, CameraPanel, FiltersPanel, FramePickerPanel, LipSyncPanel, MotionPanel, RigPanel, ScriptPanel, TracePanel,
+  WarpPanel,
 } from "./ui/ProPanels";
 import StartScreen from "./ui/StartScreen";
 import Modals from "./ui/Modals";
@@ -83,7 +84,7 @@ function RightColumn({ ws, panel2H, setPanel2H }: { ws: Workspace; panel2H: numb
                 { id: "transform", label: "Transform" }, { id: "history", label: "History" }, { id: "scenes", label: "Scenes" },
                 { id: "motion", label: "Motion" }, { id: "rig", label: "Rig" }, { id: "camera", label: "Camera" },
                 { id: "frames", label: "Frames" }, { id: "filters", label: "Filters" }, { id: "scripts", label: "Scripts" },
-                { id: "trace", label: "Trace" }, { id: "a11y", label: "A11y" },
+                { id: "warp", label: "Warp" }, { id: "lipsync", label: "Lip Sync" }, { id: "trace", label: "Trace" }, { id: "a11y", label: "A11y" },
               ]}
               value={ws.tab2}
               onChange={(t) => patch({ tab2: t })}
@@ -101,6 +102,8 @@ function RightColumn({ ws, panel2H, setPanel2H }: { ws: Workspace; panel2H: numb
               {ws.tab2 === "frames" && <FramePickerPanel />}
               {ws.tab2 === "filters" && <FiltersPanel />}
               {ws.tab2 === "scripts" && <ScriptPanel />}
+              {ws.tab2 === "warp" && <WarpPanel />}
+              {ws.tab2 === "lipsync" && <LipSyncPanel />}
               {ws.tab2 === "trace" && <TracePanel />}
               {ws.tab2 === "a11y" && <A11yPanel />}
             </div>

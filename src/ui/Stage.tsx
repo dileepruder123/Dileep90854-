@@ -16,6 +16,8 @@ import { onAssetChange } from "../engine/assets";
 import { cameraAt } from "../engine/camera";
 import { bonesAtFrame, solveFK } from "../engine/rig";
 import type { Fill, Gradient, Obj, PathNode, ShapeObj } from "../model/types";
+import { meshCells, nodeIndex } from "../engine/warp";
+import { nudgeWarpPoint, paintSkinWeight } from "../advanced";
 import { mkOval, mkPath, mkRect, mkStar, node } from "../model/factory";
 import { openContextMenu, cx, IconBtn } from "./common";
 import { fontString, measureText } from "../engine/geometry";
@@ -39,6 +41,8 @@ type Drag =
   | { t: "guide"; id: string; axis: "h" | "v" }
   | { t: "erase" }
   | { t: "pen"; idx: number }
+  | { t: "warp"; id: string; idx: number; last: Pt; M: Mat }
+  | { t: "skin"; id: string; M: Mat }
   | {
       t: "grad"; id: string; mode: "move" | "scale";
       b: Rect; inv: Mat; start: Gradient; anchor: Pt; base: number;
@@ -448,6 +452,53 @@ export default function Stage() {
       ctx.fill();
       ctx.strokeStyle = acc;
       ctx.stroke();
+      ctx.restore();
+    }
+    // Asset Warp mesh overlay
+    if (one?.warp && (s.warpEdit || placed.length === 1)) {
+      const M = objMatrix(one);
+      const mesh = one.warp;
+      ctx.save();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = s.warpEdit ? "rgba(109,124,255,0.95)" : "rgba(109,124,255,0.35)";
+      for (const cell of meshCells(mesh)) {
+        const q = cell.quad.map((p) => toScreen(apply(M, p.x, p.y), s));
+        ctx.beginPath();
+        q.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+        ctx.closePath();
+        ctx.stroke();
+      }
+      if (s.warpEdit) {
+        for (let j = 0; j <= mesh.rows; j++) {
+          for (let i = 0; i <= mesh.cols; i++) {
+            const p = mesh.pts[nodeIndex(mesh, i, j)];
+            if (!p) continue;
+            const q = toScreen(apply(M, p.x, p.y), s);
+            ctx.beginPath();
+            ctx.rect(q[0] - 3.5, q[1] - 3.5, 7, 7);
+            ctx.fillStyle = "#fff";
+            ctx.fill();
+            ctx.strokeStyle = "#6d7cff";
+            ctx.stroke();
+          }
+        }
+      }
+      ctx.restore();
+    }
+    // Soft-skin weight overlay: dot colour = weight on the selected bone
+    if (one && one.kind === "path" && one.skin?.length && s.weightPaint) {
+      const M = objMatrix(one);
+      const bind = one.skin.find((b) => b.boneId === s.boneId) ?? one.skin[0];
+      ctx.save();
+      one.nodes.forEach((n, i) => {
+        const w = bind.weights[i] ?? 0;
+        const q = toScreen(apply(M, n.x, n.y), s);
+        ctx.beginPath();
+        ctx.arc(q[0], q[1], 4 + w * 3, 0, Math.PI * 2);
+        ctx.fillStyle = `hsl(${120 * w}, 85%, 55%)`;
+        ctx.globalAlpha = 0.35 + w * 0.65;
+        ctx.fill();
+      });
       ctx.restore();
     }
     if (one && s.tool === "transform") {
@@ -1053,6 +1104,51 @@ export default function Stage() {
         }
         const sel = selectedPlaced(s);
         const one = sel.length === 1 ? sel[0].obj : null;
+        // Asset Warp mesh points take priority while the warp editor is on
+        if (one?.warp && s.warpEdit) {
+          const WM = objMatrix(one);
+          const invW = invert(WM);
+          if (invW) {
+            const mesh = one.warp;
+            for (let j = 0; j <= mesh.rows; j++) {
+              for (let i = 0; i <= mesh.cols; i++) {
+                const idx = nodeIndex(mesh, i, j);
+                const p = mesh.pts[idx];
+                if (!p) continue;
+                const q = sp(apply(WM, p.x, p.y));
+                if (Math.hypot(q[0] - sx, q[1] - sy) < 8) {
+                  beginGesture();
+                  drag.current = { t: "warp", id: one.id, idx, last: [p.x, p.y], M: invW };
+                  return;
+                }
+              }
+            }
+          }
+        }
+        // weight painting: click/drag on nodes to set the selected bone's weight
+        if (one && one.kind === "path" && one.skin?.length && s.weightPaint && s.boneId) {
+          const M = objMatrix(one);
+          const nearest = (px: number, py: number) => {
+            let best = -1;
+            let bd = 16;
+            one.nodes.forEach((n, i) => {
+              const q = sp(apply(M, n.x, n.y));
+              const dist = Math.hypot(q[0] - px, q[1] - py);
+              if (dist < bd) {
+                bd = dist;
+                best = i;
+              }
+            });
+            return best;
+          };
+          const idx = nearest(sx, sy);
+          if (idx >= 0) {
+            beginGesture();
+            paintSkinWeight(one.id, idx, s.boneId, s.weightBrush);
+            drag.current = { t: "skin", id: one.id, M };
+            return;
+          }
+        }
         // gradient transform handles hit test
         if (one) {
           const gf = gradFill(one);
@@ -1360,6 +1456,35 @@ export default function Stage() {
         });
         break;
       }
+      case "skin": {
+        if (!s.boneId) break;
+        const sel2 = selectedPlaced(s);
+        const ob = sel2.find((p) => p.obj.id === dr.id)?.obj;
+        if (!ob || ob.kind !== "path" || !ob.skin?.length) break;
+        let best = -1;
+        let bd = 16;
+        ob.nodes.forEach((n, i) => {
+          const w = apply(dr.M, n.x, n.y);
+          const q = toScreen(w, s);
+          const dist = Math.hypot(q[0] - p[0], q[1] - p[1]);
+          if (dist < bd) {
+            bd = dist;
+            best = i;
+          }
+        });
+        if (best >= 0) paintSkinWeight(dr.id, best, s.boneId, s.weightBrush);
+        break;
+      }
+      case "warp": {
+        const lp = apply(dr.M, p[0], p[1]);
+        const dx = lp[0] - dr.last[0];
+        const dy = lp[1] - dr.last[1];
+        if (Math.abs(dx) + Math.abs(dy) > 1e-6) {
+          nudgeWarpPoint(dr.id, dr.idx, dx, dy);
+          dr.last = [lp[0], lp[1]];
+        }
+        break;
+      }
       case "grad": {
         const lp = apply(dr.inv, p[0], p[1]);
         const id = dr.id;
@@ -1511,6 +1636,12 @@ export default function Stage() {
         break;
       case "grad":
         endGesture(dr.mode === "move" ? "Gradient Position" : "Gradient Scale");
+        break;
+      case "warp":
+        endGesture("Warp");
+        break;
+      case "skin":
+        endGesture("Paint Weights");
         break;
       case "rotate":
         endGesture("Rotate");

@@ -44,7 +44,7 @@ export interface Workspace {
   tab1: "properties" | "library";
   tab2:
     | "color" | "swatches" | "align" | "transform" | "history" | "scenes"
-    | "motion" | "rig" | "camera" | "frames" | "filters" | "scripts" | "trace" | "a11y";
+    | "motion" | "rig" | "camera" | "frames" | "filters" | "scripts" | "warp" | "lipsync" | "trace" | "a11y";
 }
 
 export const WORKSPACES: Record<string, Workspace> = {
@@ -54,8 +54,9 @@ export const WORKSPACES: Record<string, Workspace> = {
   Classic: { timelineH: 260, rightW: 270, showTimeline: true, showRight: true, showTools: true, showPanel2: false, tab1: "library", tab2: "color" },
   "Stage Only": { timelineH: 200, rightW: 280, showTimeline: false, showRight: false, showTools: true, showPanel2: false, tab1: "properties", tab2: "color" },
   "Character Rigging": { timelineH: 250, rightW: 320, showTimeline: true, showRight: true, showTools: true, showPanel2: true, tab1: "properties", tab2: "rig" },
+  "Character Animation": { timelineH: 260, rightW: 320, showTimeline: true, showRight: true, showTools: true, showPanel2: true, tab1: "properties", tab2: "lipsync" },
   "Motion Graphics": { timelineH: 340, rightW: 300, showTimeline: true, showRight: true, showTools: true, showPanel2: true, tab1: "library", tab2: "motion" },
-  Audio: { timelineH: 300, rightW: 280, showTimeline: true, showRight: true, showTools: true, showPanel2: true, tab1: "properties", tab2: "scenes" },
+  Audio: { timelineH: 300, rightW: 280, showTimeline: true, showRight: true, showTools: true, showPanel2: true, tab1: "properties", tab2: "lipsync" },
 };
 
 export interface S {
@@ -100,6 +101,11 @@ export interface S {
   libSel: string | null;
   shortcuts: Record<string, string>;
   editingText: string | null;
+  lipTrack: import("./engine/lipsync").VisemeFrame[] | null; // last lip-sync analysis
+  lipClipId: string | null; // audio clip the track came from
+  warpEdit: boolean; // stage is showing/editing the Asset Warp mesh
+  weightPaint: boolean; // stage is painting bone weights
+  weightBrush: number; // paint strength 0..1
   version: number;
   tlZoom: number;
 }
@@ -157,6 +163,11 @@ function initial(): S {
     libSel: null,
     shortcuts: loadJSON<Record<string, string>>("anistudio:shortcuts", {}),
     editingText: null,
+    lipTrack: null,
+    lipClipId: null,
+    warpEdit: false,
+    weightPaint: false,
+    weightBrush: 0.85,
     version: 0,
     tlZoom: getPrefs().timelineZoom,
   };
@@ -273,6 +284,11 @@ export function loadDocument(doc: Doc, opts: { saved?: boolean } = {}) {
     modal: null,
     libSel: null,
     editingText: null,
+    lipTrack: null,
+    lipClipId: null,
+    warpEdit: false,
+    weightPaint: false,
+    weightBrush: 0.85,
   });
 }
 export function newDocument(o: { name?: string; w: number; h: number; fps: number; bg?: string }) {
