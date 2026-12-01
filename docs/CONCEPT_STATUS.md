@@ -13,16 +13,16 @@ marked **External** instead of being faked.
 
 | Verdict | Items | Share |
 |---|---|---|
-| **Complete** — works end to end (model → render → save → export) | **63** | 72% |
-| **Partial** — works, but specific sub-features are missing | **11** | 12% |
-| **Missing** — not implemented | **10** | 11% |
+| **Complete** — works end to end (model → render → save → export) | **65** | 74% |
+| **Partial** — works, but specific sub-features are missing | **10** | 11% |
+| **Missing** — not implemented | **9** | 10% |
 | **External** — needs a browser API/codec/parser that is not in the repo | **4** | 5% |
 | **Total audited** | **88** | 100% |
 
 Your brief lists 61 concepts; because several of them bundle sub-features (e.g. “text”
 covers five text types, formatting, paragraphs, path text and bidi), the audit expands
-them into 88 verifiable items. **63 of 88 (72%) are fully integrated**
-into the repo today; 21 (24%) still need work and 4 are
+them into 88 verifiable items. **65 of 88 (74%) are fully integrated**
+into the repo today; 19 (22%) still need work and 4 are
 outside what a pure in-browser repo can honestly provide.
 
 ## Current build state
@@ -57,7 +57,7 @@ outside what a pure in-browser repo can honestly provide.
 | Stage viewport: zoom, pan, rulers, guides + lock, grid, snapping, smart guides, pasteboard | **Complete** | `Stage.tsx`, `ViewOpts`, `ViewPanel` |
 | View parameters: snap tolerance, units, render quality, outline view, fit stage/selection, centre | **Complete** | `ViewOpts.snapTol/units/quality/guideLock`, `fitMode` |
 | Selection & transform: select, subselect, free transform, marquee, lasso, handles, numeric pivot | **Complete** | 18 tools, stage drag modes, Properties transform fields |
-| Polygon lasso, pivot tool, bitmap-selection tool | **Missing** | freehand lasso and numeric pivot exist; no dedicated tools |
+| Polygon lasso, pivot tool, bitmap-selection tool | **Complete** | build 8 — `polylasso`/`pivot`/`bitmapselect` tools, `setPivotAt`, bitmap-only marquee |
 
 ### 3 Renderer  ·  Complete 2 · Partial 1 · External 1
 
@@ -80,7 +80,7 @@ outside what a pure in-browser repo can honestly provide.
 | Stroke→fill, expand/contract, break apart | **Complete** | `convertStroke`, expand/contract, `breakApart` |
 | Brush engine: size, taper, smoothing, fluid/classic, pressure honesty | **Partial** | pressure/tilt only reported for real pen devices |
 | Brush presets library | **Missing** | no preset model or UI |
-| Paint bucket with gap closing + ink bottle | **Partial** | fills closed areas; no gap-closing sizes |
+| Paint bucket with gap closing + ink bottle | **Complete** | build 8 — `engine/fill.ts` flood fill, gap bridge, traced into a real path |
 
 ### 5 Colour & stroke  ·  Complete 3 · Missing 3
 
@@ -203,8 +203,6 @@ outside what a pure in-browser repo can honestly provide.
 | Brush presets library (spacing, texture, angle/roundness) | Missing | 7 | small/medium — preset model + panel |
 | Library folders, dependencies, relink + missing-asset dialog | Partial/Missing | 7 | medium |
 | Animated GIF frames + image sequence import | Missing | 7 | small — reuse `image/gif` decoder loop |
-| Polygon lasso, pivot tool, bitmap-selection tool | Missing | 7 | small each |
-| Pen anchor add/convert gestures, bucket gap closing | Partial | 7 | medium |
 | Named colour sets | Missing | 7 | small |
 | Audio clip editor (trim/split/fades/pan/envelope + waveform handles) | Partial | 8 | medium — model already supports it |
 | Video import/editing | Missing | 8 | large — decode + frame sync, may stay External for some codecs |

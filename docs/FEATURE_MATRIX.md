@@ -20,7 +20,11 @@
 > picker with recent colours and palette import, oval arc/donut parameters,
 > area text and text on a path.
 >
-> **Build 7 (this one):** pattern + bitmap tiling fills, gradient repeat/reflect spread and
+> **Build 8 (this one):** polygon lasso, pivot and bitmap-selection tools; a real paint bucket
+> (flood fill + gap closing traced back to vector paths); two shortcut collisions fixed.
+> Report: `docs/PHASE8.md`.
+>
+> **Build 7:** pattern + bitmap tiling fills, gradient repeat/reflect spread and
 > radial focal points, variable-width (tapered) strokes as real geometry, inside/outside stroke
 > alignment, and the missing Stroke Style panel. Full report: `docs/PHASE7.md`.
 >

@@ -30,7 +30,7 @@ const HANDLES: Pt[] = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0,
 type Drag =
   | { t: "pan"; sx: number; sy: number; ox: number; oy: number }
   | { t: "move"; start: Pt; orig: Record<string, Pt>; bounds: Rect; moved: boolean; hit: string; shift: boolean; targets: { x: number[]; y: number[] } }
-  | { t: "marquee"; a: Pt; b: Pt; add: boolean }
+  | { t: "marquee"; a: Pt; b: Pt; add: boolean; only?: "bitmap" }
   | { t: "scale"; id: string; h: Pt; o: Obj }
   | { t: "rotate"; id: string; c: Pt; a0: number; o: Obj }
   | { t: "node"; id: string; idx: number; part: "a" | "i" | "o"; o: Obj }
@@ -174,6 +174,8 @@ export default function Stage() {
   const coord = useRef<HTMLSpanElement>(null);
   const dims = useRef({ w: 800, h: 500, dpr: 1 });
   const drag = useRef<Drag | null>(null);
+  // in-progress polygon lasso (click-to-add vertices)
+  const poly = useRef<Pt[] | null>(null);
   const pv = useRef<Preview>({ mouse: null, pen: [] });
   const raf = useRef(0);
   const space = useRef(false);
@@ -601,6 +603,30 @@ export default function Stage() {
       ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
       ctx.setLineDash([]);
     }
+    if (poly.current && poly.current.length) {
+      const pts = poly.current;
+      ctx.strokeStyle = acc;
+      ctx.fillStyle = "rgba(109,124,255,.12)";
+      ctx.beginPath();
+      pts.forEach((p, i) => {
+        const q = toScreen(p, s);
+        if (i) ctx.lineTo(q[0], q[1]);
+        else ctx.moveTo(q[0], q[1]);
+      });
+      if (pv.current.mouse && pts.length) {
+        const q = toScreen(pv.current.mouse, s);
+        ctx.lineTo(q[0], q[1]);
+      }
+      ctx.stroke();
+      ctx.closePath();
+      if (pts.length > 2) ctx.fill();
+      ctx.setLineDash([]);
+      for (const p of pts) {
+        const q = toScreen(p, s);
+        ctx.fillStyle = acc;
+        ctx.fillRect(q[0] - 2.5, q[1] - 2.5, 5, 5);
+      }
+    }
     if (dr?.t === "lasso") {
       ctx.strokeStyle = acc;
       ctx.fillStyle = "rgba(109,124,255,.12)";
@@ -908,6 +934,22 @@ export default function Stage() {
         e.preventDefault();
         e.stopImmediatePropagation();
         finalizePen(false);
+      }
+      // Polygon lasso: Enter closes and selects, Escape throws the loop away.
+      if (poly.current && poly.current.length) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          const pts = poly.current;
+          poly.current = null;
+          if (pts.length >= 3) A.selectInPoly(pts, e.altKey ? "contain" : "touch", e.shiftKey);
+          schedule();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          poly.current = null;
+          schedule();
+        }
       }
     };
     const up = (e: KeyboardEvent) => {
@@ -1232,6 +1274,34 @@ export default function Stage() {
       case "lasso":
         drag.current = { t: "lasso", pts: [p] };
         return;
+      case "polylasso": {
+        const pts = poly.current;
+        const close = pts && pts.length >= 3 && (Math.hypot(p[0] - pts[0][0], p[1] - pts[0][1]) * s.view.zoom < 10);
+        if (!pts) {
+          poly.current = [p];
+        } else if (close || e.detail >= 2) {
+          A.selectInPoly(pts, e.altKey ? "contain" : "touch", e.shiftKey);
+          poly.current = null;
+        } else {
+          poly.current = [...pts, p];
+        }
+        schedule();
+        return;
+      }
+      case "pivot": {
+        A.setPivotAt(p);
+        schedule();
+        return;
+      }
+      case "bitmapselect": {
+        const hit = pick(p, 4, s);
+        if (hit && hit.obj.kind === "bitmap") {
+          A.selectIds([hit.obj.id], e.shiftKey);
+        }
+        // Dragging from anywhere marquees bitmaps only; a click keeps the picked bitmap.
+        drag.current = { t: "marquee", a: p, b: p, add: e.shiftKey, only: "bitmap" };
+        return;
+      }
       case "rect":
       case "oval":
       case "star":
@@ -1273,14 +1343,24 @@ export default function Stage() {
         return;
       }
       case "bucket": {
-        const hit = pick(p, 3, s);
-        if (hit) {
-          A.selectIds([hit.obj.id]);
-          A.updateSelected("Paint Bucket", (o) => {
-            if (o.kind === "text") {
-              if (typeof s.fill === "string") o.color = s.fill;
-            } else if (o.kind !== "symbol" && o.kind !== "bitmap") (o as ShapeObj).fill = s.fill;
-          });
+        // Real flood fill first: close gaps, trace the enclosed area, insert it as a
+        // filled vector path. Falls back to recolouring the clicked object when the
+        // click lands inside a closed, already-filled shape.
+        const filled = A.bucketFillAt(p, {
+          tolerance: s.toolOpts.bucketTolerance,
+          gap: s.toolOpts.bucketGap,
+          expand: s.toolOpts.bucketExpand,
+        });
+        if (!filled) {
+          const hit = pick(p, 3, s);
+          if (hit) {
+            A.selectIds([hit.obj.id]);
+            A.updateSelected("Paint Bucket", (o) => {
+              if (o.kind === "text") {
+                if (typeof s.fill === "string") o.color = s.fill;
+              } else if (o.kind !== "symbol" && o.kind !== "bitmap") (o as ShapeObj).fill = s.fill;
+            });
+          }
         }
         return;
       }
@@ -1640,6 +1720,15 @@ export default function Stage() {
           x: Math.min(dr.a[0], dr.b[0]), y: Math.min(dr.a[1], dr.b[1]),
           w: Math.abs(dr.a[0] - dr.b[0]), h: Math.abs(dr.a[1] - dr.b[1]),
         };
+        if (dr.only) {
+          // Bitmap Selection tool: clicking selects one bitmap, dragging marquees bitmaps only.
+          if (r.w * s.view.zoom < 3 && r.h * s.view.zoom < 3) break;
+          const bitmaps = resolvedAll(s)
+            .filter((pl) => pl.layer.visible && !pl.layer.locked && pl.obj.kind === "bitmap" && rectsIntersect(worldAABB(pl.obj, s.doc), r))
+            .map((pl) => pl.obj.id);
+          if (bitmaps.length) A.selectIds(bitmaps, dr.add);
+          break;
+        }
         if (r.w * s.view.zoom < 3 && r.h * s.view.zoom < 3) break;
         const ids = resolvedAll(s)
           .filter((pl) => pl.layer.visible && !pl.layer.locked && rectsIntersect(worldAABB(pl.obj, s.doc), r))
@@ -1895,6 +1984,9 @@ function toolHint(t: string) {
     subselect: "Drag anchors and handles · double-click a node to toggle smooth/corner",
     transform: "Drag handles to scale · drag outside a corner to rotate (Shift snaps 15°)",
     lasso: "Draw a loop around objects to select them",
+    polylasso: "Click to add corners · click the first point or double-click to close · Esc cancels",
+    pivot: "Click to move the selection's pivot to that point (rotate/scale around it)",
+    bitmapselect: "Click a bitmap to select it · drag a box to select every bitmap inside",
     pen: "Click for corners · drag for curves · click first node to close · Enter to finish",
     pencil: "Drag to draw freehand lines",
     brush: "Drag to paint · pressure or speed shapes the stroke in Fluid mode",
@@ -1903,7 +1995,7 @@ function toolHint(t: string) {
     oval: "Drag to draw (Shift = circle · Alt = from center)",
     star: "Drag to draw a polygon or star — set sides in Properties",
     text: "Click to add text · click existing text to edit",
-    bucket: "Click an object to fill it with the current fill",
+    bucket: "Click an enclosed area to fill it — gaps up to the set size are bridged (Properties)",
     ink: "Click an object to apply the current stroke",
     eyedropper: "Click an object to sample its colors",
     eraser: "Drag over objects to erase them (mode in Properties)",

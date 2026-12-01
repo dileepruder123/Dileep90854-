@@ -42,7 +42,7 @@ Status key: **Done** = works end to end (model → render → save → export).
 | Feature | Status | Evidence / gap |
 |---|---|---|
 | Select / subselect / free transform / lasso / zoom / hand | Done | 18 tools in `Toolbar.tsx` |
-| Polygon lasso, pivot tool, bitmap selection tool | Missing | — |
+| Polygon lasso, pivot tool, bitmap selection tool | Done (build 8) | `polylasso`/`pivot`/`bitmapselect` |
 | Select all / invert / by kind / by layer / similar / copy / paste / duplicate / delete / break apart | Done | `actions.ts` |
 | Group / ungroup / paste attributes | Done | `groupSelection`, `ungroupSelection`, `pasteAttributes` |
 | Transform params (x/y/sx/sy/rotation/skew/flip/pivot/alpha/origin) | Done | `Properties.tsx` |
@@ -65,7 +65,7 @@ Status key: **Done** = works end to end (model → render → save → export).
 | Gradient repeat modes, focal point | Done (build 7, linear spread; radial pad-only) | `Gradient.spread/fx/fy` |
 | Stroke colour/width/opacity/cap/join/miter/dash | Done | `StrokeStyle`, `Properties.tsx` |
 | Variable-width strokes, stroke alignment | Done (build 7) | `StrokeStyle.taper/align`, `taperOutline` |
-| Paint bucket (enclosed areas, gap closing sizes, sample colour) | Partial | fills closed areas; no gap-closing sizes |
+| Paint bucket (enclosed areas, gap closing sizes) | Done (build 8) | `engine/fill.ts` flood fill + gap closing + vector trace |
 | Ink bottle (add/change stroke) | Done | `ink` tool |
 
 ## E. Text

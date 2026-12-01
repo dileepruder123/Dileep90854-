@@ -241,9 +241,13 @@ function ToolSection() {
   const stroke = useStore((s) => s.stroke);
   const sw = useStore((s) => s.sw);
   const setO = (p: Partial<typeof o>) => set({ toolOpts: { ...o, ...p } });
-  const drawing = ["rect", "oval", "star", "line", "pen", "pencil", "brush", "text", "bucket", "ink"].includes(tool);
+  const drawing = ["rect", "oval", "star", "line", "pen", "pencil", "brush", "text", "bucket", "ink", "polylasso", "pivot", "bitmapselect"].includes(tool);
   if (!drawing && tool !== "eraser") return null;
-  const title = { rect: "Rectangle", oval: "Oval", star: "PolyStar", line: "Line", pen: "Pen", pencil: "Pencil", brush: "Brush", text: "Text", bucket: "Paint Bucket", ink: "Ink Bottle", eraser: "Eraser" }[tool as string];
+  const title = {
+    rect: "Rectangle", oval: "Oval", star: "PolyStar", line: "Line", pen: "Pen", pencil: "Pencil",
+    brush: "Brush", text: "Text", bucket: "Paint Bucket", ink: "Ink Bottle", eraser: "Eraser",
+    polylasso: "Polygon Lasso", pivot: "Pivot", bitmapselect: "Bitmap Selection",
+  }[tool as string];
   return (
     <Section title={`Tool · ${title}`}>
       {drawing && (
@@ -261,6 +265,31 @@ function ToolSection() {
         </>
       )}
       {tool === "rect" && <NumField label="R" suffix="px · corner radius" value={o.radius} min={0} max={1000} onChange={(v) => setO({ radius: v })} />}
+      {tool === "bucket" && (
+        <>
+          <NumField label="Tol" suffix="colour tolerance (0–255)" value={o.bucketTolerance} min={0} max={255} decimals={0} onChange={(v) => setO({ bucketTolerance: v })} />
+          <NumField label="Gap" suffix="px · closes gaps up to this size" value={o.bucketGap} min={0} max={12} decimals={0} onChange={(v) => setO({ bucketGap: v })} />
+          <NumField label="Grow" suffix="px · expand the filled area" value={o.bucketExpand} min={0} max={12} decimals={0} onChange={(v) => setO({ bucketExpand: v })} />
+          <p className="text-[10px] leading-relaxed text-ink-500">
+            The bucket floods the area under the pointer, bridges gaps by thickening the surrounding artwork, then traces the result into a real filled path.
+          </p>
+        </>
+      )}
+      {tool === "polylasso" && (
+        <p className="text-[10px] leading-relaxed text-ink-500">
+          Click to add corners, click the first point (or press Enter) to close and select, Esc cancels. Alt = only fully enclosed objects, Shift = add to the selection.
+        </p>
+      )}
+      {tool === "pivot" && (
+        <p className="text-[10px] leading-relaxed text-ink-500">
+          Select an object, then click to place its pivot. Rotation and scaling then happen around that point; the numeric pivot fields stay in sync.
+        </p>
+      )}
+      {tool === "bitmapselect" && (
+        <p className="text-[10px] leading-relaxed text-ink-500">
+          Click a bitmap to select it, or drag a box to select every bitmap it touches. Vector artwork and symbols are ignored.
+        </p>
+      )}
       {tool === "oval" && (
         <>
           <Row>

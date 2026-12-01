@@ -660,3 +660,91 @@ test("gradient spread: repeat/reflect are real tiling modes, radial focal stays 
   assert.equal(p.pattern, "checker");
   assert.equal(structuredClone(p).angle, 90);
 });
+
+// ------------------------------------------------------------ 8: paint bucket, tools
+function rgbaBuffer(w: number, h: number, paint: (x: number, y: number) => [number, number, number, number]) {
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const [r, g, b, a] = paint(x, y);
+      const i = (y * w + x) * 4;
+      data[i] = r;
+      data[i + 1] = g;
+      data[i + 2] = b;
+      data[i + 3] = a;
+    }
+  }
+  return data;
+}
+/** White canvas with a 2px black square outline; `gapAt` punches a hole in the top wall. */
+function wallScene(gapAt: number | null = null) {
+  const W = 40;
+  const H = 40;
+  const inWall = (x: number, y: number) => {
+    const outer = x >= 10 && x <= 30 && y >= 10 && y <= 30;
+    const inner = x >= 12 && x <= 28 && y >= 12 && y <= 28;
+    if (!(outer && !inner)) return false;
+    if (gapAt !== null && x === gapAt && y >= 10 && y <= 11) return false;
+    return true;
+  };
+  return { W, H, data: rgbaBuffer(W, H, (x, y) => (inWall(x, y) ? [0, 0, 0, 255] : [255, 255, 255, 255])) };
+}
+
+test("bucket: flood fill stays inside a closed wall", async () => {
+  const { floodMask, maskStats } = await import("../src/engine/fill");
+  const { W, H, data } = wallScene();
+  const mask = floodMask(data, W, H, 20, 20, 32);
+  const { count, touchesEdge } = maskStats(mask);
+  assert.ok(count > 200 && count < 340, `fills the interior only, got ${count}`);
+  assert.equal(touchesEdge, false, "a closed shape never reaches the canvas edge");
+  assert.equal(mask[5 * W + 5], 0, "outside pixels stay untouched");
+});
+
+test("bucket: gap closing bridges a 2px hole that would otherwise leak", async () => {
+  const { bucketRings, maskStats, floodMask } = await import("../src/engine/fill");
+  const { W, H, data } = wallScene(20);
+  // Without gap closing the fill escapes through the hole.
+  const leaky = floodMask(data, W, H, 20, 20, 32);
+  assert.ok(maskStats(leaky).count > 1200, "the open wall lets the fill out");
+  const open = bucketRings(data, W, H, [20, 20], { gap: 0 });
+  assert.equal(open.leaked, true, "reported as an open area");
+  // Closing 2px of gap seals it and the fill stays inside.
+  const sealed = bucketRings(data, W, H, [20, 20], { gap: 2 });
+  assert.equal(sealed.leaked, false, "gap closing seals the wall");
+  assert.ok(sealed.filled > 100 && sealed.filled < 400, `still fills the interior, got ${sealed.filled}`);
+  assert.ok(sealed.rings.length >= 1, "the sealed region traces to at least one ring");
+});
+
+test("bucket: morphology grows, shrinks and closes cleanly", async () => {
+  const { dilate, erode, morphClose, maskToRings } = await import("../src/engine/fill");
+  const w = 20;
+  const h = 20;
+  const grid = new Uint8Array(w * h);
+  const set = (x: number, y: number) => (grid[y * w + x] = 1);
+  for (let y = 5; y < 15; y++) for (let x = 5; x < 15; x++) set(x, y);
+  const grown = dilate(grid, w, h, 1);
+  assert.ok(grown.reduce((a, b) => a + b, 0) > 100, "dilation grows the block");
+  const back = erode(grown, w, h, 1);
+  assert.equal(back.reduce((a, b) => a + b, 0), 100, "erode undoes the growth on a solid block");
+  // A 1px slit in the middle is closed by morphClose.
+  const slit = grid.slice();
+  for (let y = 5; y < 15; y++) slit[y * w + 10] = 0;
+  const closed = morphClose(slit, w, h, 1);
+  assert.equal(closed[9 * w + 10], 1, "the slit is bridged");
+  const rings = maskToRings(back, w, h, { minArea: 4, simplify: 0 });
+  assert.equal(rings.length, 1, "one closed ring for one block");
+  const xs = rings[0].map((p) => p[0]);
+  const ys = rings[0].map((p) => p[1]);
+  assert.ok(Math.min(...xs) <= 5.5 && Math.max(...xs) >= 14.5, "ring spans the block width");
+  assert.ok(Math.min(...ys) <= 5.5 && Math.max(...ys) >= 14.5, "ring spans the block height");
+});
+
+test("tools: polygon lasso, pivot and bitmap selection are registered commands", async () => {
+  const { COMMANDS } = await import("../src/commands");
+  const ids = COMMANDS.map((c) => c.id);
+  for (const t of ["tool.polylasso", "tool.pivot", "tool.bitmapselect"]) {
+    assert.ok(ids.includes(t), `${t} exists`);
+  }
+  const keys = COMMANDS.filter((c) => c.key).map((c) => c.key!);
+  assert.equal(new Set(keys).size, keys.length, "shortcuts stay unique after adding the new tools");
+});

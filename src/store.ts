@@ -12,7 +12,8 @@ import { getPrefs } from "./prefs";
 
 export type ToolId =
   | "select" | "subselect" | "transform" | "lasso" | "pen" | "pencil" | "brush" | "line" | "rect" | "oval"
-  | "star" | "text" | "bucket" | "ink" | "eyedropper" | "eraser" | "hand" | "zoom";
+  | "star" | "text" | "bucket" | "ink" | "eyedropper" | "eraser" | "hand" | "zoom"
+  | "polylasso" | "pivot" | "bitmapselect";
 
 export interface ToolOpts {
   radius: number;
@@ -30,6 +31,9 @@ export interface ToolOpts {
   smooth: "smooth" | "straighten" | "ink";
   eraserMode: "objects" | "fills" | "lines" | "selected";
   eraserSize: number;
+  bucketTolerance: number; // 0..255 colour distance for the flood fill
+  bucketGap: number; // px of gap the bucket closes before filling
+  bucketExpand: number; // px the filled region grows afterwards
 }
 
 export interface SelFrames {
@@ -156,6 +160,7 @@ function initial(): S {
       radius: 0, ovalStart: 0, ovalEnd: 360, sides: 5, star: true, depth: 50, inner: 0, brushSize: 18, brushMode: "fluid",
       brushTaper: 60, brushPressure: true, brushSmoothing: 50,
       smooth: "smooth", eraserMode: "objects", eraserSize: 14,
+      bucketTolerance: 32, bucketGap: 2, bucketExpand: 0,
     },
     fill: getPrefs().defaultFill,
     stroke: "#1b1b1f",

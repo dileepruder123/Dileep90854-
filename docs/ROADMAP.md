@@ -160,6 +160,16 @@ exporters (spritesheet, editable HTML5) ──► Export modal
   saturate, hue, sepia, grayscale, inner glow/shadow approximations).
 - Remaining: genuine WebGL renderer, 3D, VR (External).
 
+## Build 8 — the missing drawing tools + a real paint bucket
+- Polygon Lasso (`Shift+L`), Pivot (`Shift+Y`) and Bitmap Selection (`Shift+B`) tools with
+  overlay drawing, Enter/Esc handling and a bitmap-only marquee.
+- `src/engine/fill.ts`: scanline flood fill with tolerance, dilation/erosion/morphological
+  closing, marching-squares tracing → the bucket now bridges gaps and inserts a real filled
+  path (undoable, exportable) instead of recolouring a whole object.
+- Bucket options (tolerance / gap / grow) in Properties.
+- Fixed two real shortcut collisions (Paste Attributes, Pivot) + a uniqueness test.
+- Tests 61 → 65. Report: `docs/PHASE8.md`.
+
 ## Build 7 — tiling fills, gradient spread/focal, tapered and aligned strokes
 - `PatternFill` (stripes/checker/dots/grid/zigzag/bitmap) across canvas, SVG (`<pattern>`) and
   the vector HTML5 runtime; Pattern editor in the Colour panel.

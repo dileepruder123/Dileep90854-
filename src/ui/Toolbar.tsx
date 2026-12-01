@@ -1,5 +1,5 @@
 import { fillCss } from "../engine/color";
-import { Brush, Circle, Eraser, Hand, Lasso, Minus, MousePointer, MousePointer2, PaintBucket, PenTool, Pencil, Pipette, Scaling, Square, Star, Type, ZoomIn, Droplet } from "lucide-react";
+import { Brush, Circle, Crosshair, Eraser, Hand, Image as ImageIcon, Lasso, Minus, MousePointer, MousePointer2, PaintBucket, PenTool, Pencil, Pentagon, Pipette, Scaling, Square, Star, Type, ZoomIn, Droplet } from "lucide-react";
 import type { ReactNode } from "react";
 import * as A from "../actions";
 import { useStore, set, type ToolId } from "../store";
@@ -12,6 +12,9 @@ const GROUPS: { id: ToolId; icon: ReactNode; name: string }[][] = [
     { id: "subselect", icon: <MousePointer size={16} />, name: "Subselection" },
     { id: "transform", icon: <Scaling size={16} />, name: "Free Transform" },
     { id: "lasso", icon: <Lasso size={16} />, name: "Lasso" },
+    { id: "polylasso", icon: <Pentagon size={16} />, name: "Polygon Lasso" },
+    { id: "pivot", icon: <Crosshair size={16} />, name: "Pivot" },
+    { id: "bitmapselect", icon: <ImageIcon size={16} />, name: "Bitmap Selection" },
   ],
   [
     { id: "pen", icon: <PenTool size={16} />, name: "Pen" },

@@ -18,6 +18,8 @@ import {
   nextAdjacent, removeFrames, resolveLayer, sortKeys, timelineLength,
 } from "./engine/timeline";
 import { registerImage, registerSound, getSound } from "./engine/assets";
+import { renderFrameToCanvas } from "./engine/render";
+import { bucketRings } from "./engine/fill";
 import {
   booleanRings, expandFill, expandStroke, nodesToRing, ringsToNodes, unionRings, type Ring,
 } from "./engine/boolean";
@@ -109,6 +111,58 @@ export function invertSelection() {
 }
 
 /** Select every object that a polygon (lasso) or rectangle touches. */
+/** Move the transform pivot of the selection to a stage point (Pivot tool). */
+export function setPivotAt(p: Pt) {
+  const s = getState();
+  const placed = selectedPlaced(s);
+  if (!placed.length) {
+    toast("Select an object first, then click to place its pivot");
+    return;
+  }
+  updateSelected("Set Pivot", (o) => {
+    const inv = invert(objMatrix(o));
+    if (!inv) return;
+    const [lx, ly] = apply(inv, p[0], p[1]);
+    o.pivotX = lx;
+    o.pivotY = ly;
+  });
+}
+
+// ------------------------------------------------------------ paint bucket (raster + gap closing)
+/**
+ * Flood-fill the enclosed area under the pointer and insert the result as a
+ * vector path filled with the current fill. Gaps up to `gap` px are bridged by
+ * thickening the surrounding artwork before the fill, which is what makes the
+ * bucket behave like a real paint bucket rather than an "object recolour" click.
+ */
+export function bucketFillAt(stage: Pt, opts: { tolerance: number; gap: number; expand: number }) {
+  const s = getState();
+  const c = renderFrameToCanvas(s.doc, s.frame, 1, { transparent: true, clock: s.frame });
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return false;
+  const w = c.width;
+  const h = c.height;
+  const px = Math.round(w / 2 + stage[0]);
+  const py = Math.round(h / 2 + stage[1]);
+  if (px < 0 || py < 0 || px >= w || py >= h) return false;
+  const data = ctx.getImageData(0, 0, w, h).data;
+  const { rings, filled, leaked } = bucketRings(data, w, h, [px, py], {
+    tolerance: opts.tolerance, gap: opts.gap, expand: opts.expand,
+  });
+  if (!rings.length || leaked) {
+    toast(leaked ? "That area is open — raise the gap size or close the shape" : "Nothing enclosed to fill there");
+    return false;
+  }
+  void filled;
+  // Canvas pixels -> stage coordinates, then a path in the current layer.
+  const stageRings = rings.map((r) => r.map(([x, y]) => [x - w / 2, y - h / 2] as Pt));
+  const path = pathFromRings(stageRings, { fill: s.fill, stroke: null, sw: 0 });
+  if (!path) return false;
+  addObjects([path], "Paint Bucket");
+  selectIds([path.id]);
+  return true;
+}
+
 export function selectInPoly(poly: Pt[], mode: "touch" | "contain" = "touch", add = false) {
   const s = getState();
   const inPoly = (p: Pt) => pointInPoly(p, poly);
