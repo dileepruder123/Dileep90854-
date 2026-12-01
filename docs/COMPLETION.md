@@ -137,6 +137,18 @@ Only these five items are not "Complete", and none is a missing feature:
 5. **PSD/AI/EPS** and **3D/360° VR** (External): need native parsers / a 3D model that this
    editor does not have.
 
+## Seeing the output
+
+`npm run render:demo` renders the bundled demo project headlessly through the shipped
+`renderFrameToCanvas` / `frameToSVG` / `encodeGif` functions (jsdom + a Skia canvas) and
+writes to `output/`:
+
+- `demo-frame-001.png`, `-013`, `-025`, `-049` — 960×540 stills across the tween
+- `demo.gif` — the full 49-frame animation at 480×270, encoded by the repo’s GIF encoder
+- `demo-frame.svg` — the vector export of frame 1
+
+The script is `scripts/render-demo.ts`; `output/` is git-ignored because it is generated.
+
 ## Reproduce
 
 ```bash

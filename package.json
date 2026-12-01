@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "tsx --test tests/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "render:demo": "tsx scripts/render-demo.ts"
   },
   "dependencies": {
     "clsx": "2.1.1",
@@ -18,11 +19,13 @@
     "tailwind-merge": "3.4.0"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "@tailwindcss/vite": "4.1.17",
     "@types/node": "22.19.17",
     "@types/react": "19.2.7",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "5.1.1",
+    "jsdom": "^31.0.1",
     "tailwindcss": "4.1.17",
     "tsx": "^4.23.15",
     "typescript": "5.9.3",

@@ -8,3 +8,6 @@ build/
 
 # local scratch harnesses
 .scratch/
+
+# headless render output (npm run render:demo)
+output/
