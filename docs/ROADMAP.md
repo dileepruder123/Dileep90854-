@@ -25,12 +25,19 @@ exporters (spritesheet, editable HTML5) ──► Export modal
   defaults, export scale, color profile metadata). Scene bg/fps/camera.
 - Tests: migration, validation, missing-assets, scene IO round-trip.
 
-## Phase 2 — Vector drawing & stage (slices in this build)
+## Phase 2 — Vector drawing & stage (complete)
 - Stroke styles (dash/cap/join) end-to-end (model → render → SVG export → UI).
 - Skew Y + pivot in `objMatrix` (defaults preserve old behaviour).
 - Path simplify/smooth/straighten actions wired to existing geometry helpers.
-- Remaining: polygon-lasso, gradient-transform tool, group/ungroup, boolean ops
-  (needs polygon-boolean dependency — documented, not faked).
+- `src/engine/boolean.ts`: dependency-free polygon booleans (union / subtract /
+  intersect / exclude), N-way `unionRings`, `expandStroke`, `expandFill`, ring ↔
+  node conversion; side-probe boundary classification + spur pruning.
+- Combine commands (menu + stage context menu), Convert Lines to Fills, Expand /
+  Contract Fill, Merge Drawing mode (`doc.meta.mergeDrawing`).
+- Advanced selection: by type, invert, active layer, lasso touch/contain.
+- Brush pressure + arc-length end taper + width smoothing controls.
+- Gradient transform: on-stage centre/axis handles plus numeric gx/gy/gr fields.
+- Remaining: group/ungroup (Phase 3/9 UI polish), select-similar, paste attributes.
 
 ## Phase 3 — Timeline & animation (slices in this build)
 - Classic Tween kind (same interpolation as Motion, distinct UI + export label).
@@ -140,8 +147,8 @@ exporters (spritesheet, editable HTML5) ──► Export modal
   script runner, migration, validation, scenes, camera sampling, presets, publish runtime.
 
 ### Still open (next phases)
-- Phase 2: merge/boolean shape operations, advanced selection filters, brush pressure
-  pipeline, gradient transform handle on stage, polygon lasso.
+- Phase 2: **done** (booleans, merge drawing, stroke→fill, selection filters,
+  brush taper/pressure, gradient handles, lasso touch/contain).
 - Phase 3: full Graph Editor tangents, per-property easing curves, shape-hint editing.
 - Phase 4: Asset Warp mesh solver, auto lip-sync viseme mapping, weight painting.
 - Phase 5: genuine WebGL renderer, 3D transforms, bevel/gradient filters.

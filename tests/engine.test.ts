@@ -166,3 +166,58 @@ test("publish runtime: generated player script parses", async () => {
   assert.doesNotThrow(() => new Function(RUNTIME_JS));
   assert.ok(RUNTIME_JS.includes("ANISTUDIO_DATA"));
 });
+
+// ---------------------------------------------------------------- shape booleans
+const sq = (x: number, y: number, s = 10): [number, number][] => [[x, y], [x + s, y], [x + s, y + s], [x, y + s]];
+
+test("booleans: union / subtract / intersect / exclude areas", async () => {
+  const { booleanRings, ringsArea } = await import("../src/engine/boolean");
+  const a = [sq(0, 0)];
+  const b = [sq(5, 0)];
+  assert.equal(ringsArea(booleanRings(a, b, "union")).toFixed(2), "150.00");
+  assert.equal(ringsArea(booleanRings(a, b, "subtract")).toFixed(2), "50.00");
+  assert.equal(ringsArea(booleanRings(a, b, "intersect")).toFixed(2), "50.00");
+  assert.equal(ringsArea(booleanRings(a, b, "exclude")).toFixed(2), "100.00");
+});
+
+test("booleans: subtracting an inner shape produces a hole", async () => {
+  const { booleanRings, ringsArea } = await import("../src/engine/boolean");
+  const out = booleanRings([sq(0, 0, 20)], [sq(5, 5, 10)], "subtract");
+  assert.equal(out.length, 2);
+  assert.equal(ringsArea(out).toFixed(2), "300.00");
+});
+
+test("booleans: stroke expansion keeps round caps and joins", async () => {
+  const { expandStroke, ringsArea } = await import("../src/engine/boolean");
+  const out = expandStroke([[0, 0], [50, 0], [50, 50]], 10, false);
+  assert.equal(out.length, 1);
+  // two 50x10 arms (minus the 10x10 corner overlap) plus the two round caps
+  const area = ringsArea(out);
+  assert.ok(area > 1040 && area < 1090, `unexpected stroke area ${area}`);
+});
+
+test("booleans: fill expansion grows and contracts by the requested amount", async () => {
+  const { expandFill, ringsArea } = await import("../src/engine/boolean");
+  const grown = expandFill([sq(0, 0, 100)], 6);
+  const a1 = ringsArea(grown);
+  assert.ok(a1 > 12400 && a1 < 12600, `unexpected grown area ${a1}`);
+  const shrunk = expandFill([sq(0, 0, 100)], -6);
+  const a2 = ringsArea(shrunk);
+  assert.ok(a2 > 7600 && a2 < 7800, `unexpected shrunk area ${a2}`);
+});
+
+test("booleans: ring/node conversion round-trips through the path model", async () => {
+  const { booleanRings, ringsArea, ringsToNodes, nodesToRing } = await import("../src/engine/boolean");
+  const out = booleanRings([sq(0, 0, 20)], [sq(5, 5, 10)], "subtract");
+  const nodes = ringsToNodes(out);
+  const back = nodes.map((n) => nodesToRing(n, 6));
+  assert.equal(back.length, 2);
+  assert.ok(Math.abs(ringsArea(back) - 300) < 1, "area drifted through node conversion");
+});
+
+test("booleans: union of many rings is one outline", async () => {
+  const { unionRings, ringsArea } = await import("../src/engine/boolean");
+  const out = unionRings([sq(0, 0), sq(10, 0), sq(20, 0)]);
+  assert.equal(out.length, 1);
+  assert.equal(ringsArea(out).toFixed(2), "300.00");
+});

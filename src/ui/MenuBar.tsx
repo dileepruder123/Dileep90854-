@@ -30,6 +30,7 @@ export default function MenuBar() {
   const dirty = useStore((s) => isDirty(s));
   const hasSel = useStore((s) => s.selIds.length > 0);
   const hasClip = useStore((s) => s.clipObjs.length > 0);
+  const mergeDrawing = useStore((s) => !!s.doc.meta?.mergeDrawing);
 
   useEffect(() => {
     if (!open) return;
@@ -58,7 +59,10 @@ export default function MenuBar() {
       c("edit.undo", { disabled: histIdx <= 0 }), c("edit.redo", { disabled: histIdx >= histLen - 1 }), SEP,
       c("edit.cut", { disabled: !hasSel }), c("edit.copy", { disabled: !hasSel }), c("edit.paste", { disabled: !hasClip }), c("edit.pasteInPlace", { disabled: !hasClip }),
       c("edit.duplicate", { disabled: !hasSel }), c("edit.delete", { disabled: !hasSel }), SEP,
-      c("edit.selectAll"), c("edit.deselect"), SEP, c("edit.shortcuts"), c("edit.prefs"),
+      c("edit.selectAll"), c("edit.deselect"), SEP,
+      c("edit.selectInvert"), c("edit.selectLayer"),
+      c("edit.selectShapes"), c("edit.selectPaths"), c("edit.selectText"), c("edit.selectBitmaps"), c("edit.selectSymbols"), SEP,
+      c("edit.shortcuts"), c("edit.prefs"),
     ],
     View: [
       c("view.zoomIn"), c("view.zoomOut"), c("view.100"), c("view.fit"), SEP,
@@ -76,6 +80,9 @@ export default function MenuBar() {
     ],
     Modify: [
       c("mod.convert"), c("mod.breakApart"), SEP,
+      c("mod.union"), c("mod.subtract"), c("mod.intersect"), c("mod.exclude"), SEP,
+      c("mod.strokeToFill"), c("mod.expandFill"), c("mod.contractFill"), SEP,
+      c("mod.mergeDrawing", { checked: mergeDrawing }), SEP,
       c("mod.front"), c("mod.forward"), c("mod.backward"), c("mod.back"), SEP,
       c("mod.flipH"), c("mod.flipV"), SEP,
       c("tl.removeFrame"), c("tl.clearKey"), c("tl.copyFrames"), c("tl.cutFrames"), c("tl.pasteFrames"),

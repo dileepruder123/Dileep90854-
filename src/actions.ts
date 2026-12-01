@@ -1,4 +1,6 @@
-import type { AudioClip, Doc, Fill, Keyframe, Layer, LayerType, Obj, PathNode, ShapeObj, SymbolType, Tween } from "./model/types";
+import type {
+  AudioClip, Doc, Fill, Keyframe, Layer, LayerType, Obj, PathNode, PathObj, ShapeObj, SymbolType, Tween,
+} from "./model/types";
 import {
   mkBitmap, mkLayer, mkSymbol, mkSymbolInstance, mkTween, mkText, mkPath, uid,
 } from "./model/factory";
@@ -7,13 +9,17 @@ import {
   selectedPlaced, set, toast, undo, redo, type ToolId,
 } from "./store";
 import {
-  apply, boundsOfObjs, decompose, localBounds, measureText, mul, objMatrix, shapeToNodes, worldAABB, type Rect,
+  apply, boundsOfObjs, decompose, localBounds, measureText, mul, objMatrix, pointInPoly, rectsIntersect, shapeToNodes,
+  worldAABB, worldCorners, type Pt, type Rect,
 } from "./engine/geometry";
 import {
   clearKeyframe, createTween, cutRange, editableKeyframe, insertFrames, insertKeyframe, keyAt,
   nextAdjacent, removeFrames, resolveLayer, sortKeys, timelineLength,
 } from "./engine/timeline";
 import { registerImage, registerSound, getSound } from "./engine/assets";
+import {
+  booleanRings, expandFill, expandStroke, nodesToRing, ringsToNodes, unionRings, type Ring,
+} from "./engine/boolean";
 import { worldToBoneSpace } from "./engine/rig";
 
 export { beginGesture, endGesture, undo, redo };
@@ -62,6 +68,62 @@ export function toggleSelect(id: string) {
   const s = getState();
   selectIds(s.selIds.includes(id) ? s.selIds.filter((x) => x !== id) : [...s.selIds, id]);
 }
+/** Selection filters (Edit ▸ Select …). */
+export type SelKind = "all" | "shape" | "path" | "text" | "bitmap" | "symbol";
+
+function kindMatches(o: Obj, kind: SelKind): boolean {
+  if (kind === "all") return true;
+  if (kind === "shape") return isShape(o);
+  if (kind === "path") return o.kind === "path";
+  return o.kind === kind;
+}
+
+export function selectByKind(kind: SelKind, scope: "document" | "layer" = "document", add = false) {
+  const s = getState();
+  const ids = resolvedAll(s)
+    .filter((pl) => pl.layer.visible && !pl.layer.locked)
+    .filter((pl) => scope === "document" || pl.layer.id === s.activeLayerId)
+    .filter((pl) => kindMatches(pl.obj, kind))
+    .map((pl) => pl.obj.id);
+  if (!ids.length) return toast("Nothing matches that filter");
+  selectIds(ids, add);
+}
+
+export function selectAllOnActiveLayer(add = false) {
+  const s = getState();
+  const ids = resolvedAll(s)
+    .filter((pl) => pl.layer.id === s.activeLayerId && pl.layer.visible && !pl.layer.locked)
+    .map((pl) => pl.obj.id);
+  if (!ids.length) return toast("The active layer has no objects");
+  selectIds(ids, add);
+}
+
+export function invertSelection() {
+  const s = getState();
+  const all = resolvedAll(s)
+    .filter((pl) => pl.layer.visible && !pl.layer.locked)
+    .map((pl) => pl.obj.id);
+  const cur = new Set(s.selIds);
+  selectIds(all.filter((id) => !cur.has(id)));
+}
+
+/** Select every object that a polygon (lasso) or rectangle touches. */
+export function selectInPoly(poly: Pt[], mode: "touch" | "contain" = "touch", add = false) {
+  const s = getState();
+  const inPoly = (p: Pt) => pointInPoly(p, poly);
+  const ids = resolvedAll(s)
+    .filter((pl) => {
+      if (!pl.layer.visible || pl.layer.locked) return false;
+      const corners = worldCorners(pl.obj, s.doc);
+      if (mode === "contain") return corners.every(inPoly);
+      if (corners.some(inPoly)) return true;
+      const b = worldAABB(pl.obj, s.doc);
+      return inPoly([b.x + b.w / 2, b.y + b.h / 2]);
+    })
+    .map((pl) => pl.obj.id);
+  selectIds(ids, add);
+}
+
 export function selectAll() {
   const s = getState();
   selectIds(resolvedAll(s).filter((p) => p.layer.visible && !p.layer.locked).map((p) => p.obj.id));
@@ -334,6 +396,266 @@ export function breakApart() {
     }
   });
   set({ selIds: newSel });
+}
+
+// ------------------------------------------------------------------ shape operations
+export type CombineOp = "union" | "subtract" | "intersect" | "exclude";
+
+const COMBINE_LABEL: Record<CombineOp, string> = {
+  union: "Union", subtract: "Subtract", intersect: "Intersect", exclude: "Exclude",
+};
+
+/**
+ * Local-space rings of a shape object: the outer outline first, then any
+ * boolean holes. `closed` describes the outer outline only.
+ */
+function localRings(o: ShapeObj, steps = 12): { rings: Ring[]; closed: boolean } {
+  const { nodes, closed } = shapeToNodes(o);
+  const rings: Ring[] = [nodesToRing(nodes, steps)];
+  if (o.kind === "path") {
+    for (const h of o.holes ?? []) rings.push(nodesToRing(h, steps));
+  }
+  return { rings: rings.filter((r) => r.length >= 3), closed };
+}
+
+/** World-space rings of a shape, honouring its transform. */
+function worldRings(o: ShapeObj, steps = 12): Ring[] {
+  const M = objMatrix(o);
+  return localRings(o, steps).rings.map((r) => r.map(([x, y]) => apply(M, x, y)));
+}
+
+function ringsBounds(rings: Ring[]): Rect {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const r of rings) {
+    for (const [x, y] of r) {
+      if (x < x0) x0 = x;
+      if (y < y0) y0 = y;
+      if (x > x1) x1 = x;
+      if (y > y1) y1 = y;
+    }
+  }
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/**
+ * Build a path object from rings. `recenter` puts the nodes around their own
+ * bounding box and returns the object at that world position; otherwise the
+ * rings are used as local coordinates so the caller can keep a transform.
+ */
+function pathFromRings(rings: Ring[], style: Partial<PathObj>, recenter = true): PathObj | null {
+  const clean = rings.filter((r) => r.length >= 3);
+  if (!clean.length) return null;
+  const b = ringsBounds(clean);
+  const cx = recenter ? b.x + b.w / 2 : 0;
+  const cy = recenter ? b.y + b.h / 2 : 0;
+  const sets = ringsToNodes(clean.map((r) => r.map(([x, y]) => [x - cx, y - cy] as Pt)));
+  if (!sets.length) return null;
+  const [first, ...holes] = sets;
+  const p = mkPath(cx, cy, first, true, { fill: "#ffffff", stroke: null, sw: 0, ...style });
+  if (holes.length) p.holes = holes;
+  return p;
+}
+
+/** Keep an object's position/transform when swapping its geometry. */
+function keepTransform(from: ShapeObj, to: PathObj) {
+  to.x = from.x;
+  to.y = from.y;
+  to.sx = from.sx;
+  to.sy = from.sy;
+  to.rot = from.rot;
+  to.skx = from.skx;
+  to.sky = from.sky;
+  to.pivotX = from.pivotX;
+  to.pivotY = from.pivotY;
+  to.alpha = from.alpha;
+}
+
+/** Replace `ids` with `next` inside the keyframe(s) that hold them. */
+function replaceObjects(ids: Set<string>, next: Obj, targetLayerId: string) {
+  const s = getState();
+  const stack = s.editStack;
+  void stack;
+  mutateLayers("Combine", (layers) => {
+    let insertAt = -1;
+    let host: Layer | null = null;
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      const hit = kf.objs.some((o) => ids.has(o.id));
+      if (!hit) continue;
+      const topIdx = kf.objs.reduce((acc, o, i) => (ids.has(o.id) ? i : acc), -1);
+      if (l.id === targetLayerId) {
+        host = l;
+        insertAt = topIdx;
+      }
+      kf.objs = kf.objs.filter((o) => !ids.has(o.id));
+    }
+    if (!host) return;
+    const kf = editableKeyframe(host, s.frame);
+    kf.objs.splice(insertAt < 0 ? kf.objs.length : Math.min(insertAt, kf.objs.length), 0, next);
+  });
+}
+
+/**
+ * Combine two or more selected shapes with a polygon boolean. The bottom-most
+ * shape is the base for Subtract/Intersect; the result takes its fill from the
+ * bottom object and its stroke from the top one (as Animate does).
+ */
+export function combineShapes(op: CombineOp) {
+  const s = getState();
+  const placed = resolvedAll(s).filter((pl) => s.selIds.includes(pl.obj.id));
+  const shapes = placed.filter((pl): pl is typeof pl & { obj: ShapeObj } => isShape(pl.obj));
+  if (shapes.length < 2) return toast("Select two or more shapes to combine");
+  const order = [...shapes].reverse(); // resolvedAll is top-first
+  const groups = order.map((pl) => worldRings(pl.obj));
+  if (groups.some((g) => !g.length)) return toast("Those shapes could not be converted to outlines");
+
+  let acc = groups[0];
+  if (op === "union") {
+    acc = unionRings(groups.flat());
+  } else {
+    for (let i = 1; i < groups.length; i++) acc = booleanRings(acc, groups[i], op);
+  }
+  if (!acc.length) return toast("The result is empty — try a different operation");
+
+  const bottom = order[0].obj;
+  const top = order[order.length - 1].obj;
+  const next = pathFromRings(acc, { fill: bottom.fill, stroke: top.stroke, sw: top.sw, alpha: top.alpha });
+  if (!next) return toast("The result is empty — try a different operation");
+
+  const ids = new Set(order.map((pl) => pl.obj.id));
+  const targetLayer = order[order.length - 1].layer.id;
+  beginGesture();
+  replaceObjects(ids, next, targetLayer);
+  endGesture(COMBINE_LABEL[op]);
+  set({ selIds: [next.id] });
+  toast(`${COMBINE_LABEL[op]}: ${acc.length} outline${acc.length === 1 ? "" : "s"}`);
+}
+
+/** Merge Drawing mode: new shapes fuse with the shapes they overlap. */
+export function isMergeDrawing(): boolean {
+  return !!getState().doc.meta?.mergeDrawing;
+}
+
+export function setMergeDrawing(on: boolean) {
+  mutate("Drawing Mode", (d) => {
+    if (!d.meta) return;
+    d.meta.mergeDrawing = on;
+  });
+  toast(on ? "Merge Drawing on — new shapes fuse with what they touch" : "Object Drawing on — new shapes stay separate");
+}
+
+/**
+ * Fuse freshly drawn shapes with whatever they overlap on their layer. This is
+ * a real union through the polygon boolean engine: the new shape's fill wins,
+ * and both originals are replaced by the merged outline.
+ */
+export function mergeDrawn(ids: string[]) {
+  if (!isMergeDrawing()) return;
+  const pending = new Set(ids);
+  for (let pass = 0; pass < 24 && pending.size; pass++) {
+    const id = [...pending][0];
+    pending.delete(id);
+    const s = getState();
+    const pl = resolvedAll(s).find((p) => p.obj.id === id);
+    if (!pl || !isShape(pl.obj)) continue;
+    const box = worldAABB(pl.obj, s.doc);
+    const others = resolvedAll(s)
+      .filter((p): p is typeof p & { obj: ShapeObj } => p.layer.id === pl.layer.id && p.obj.id !== id && isShape(p.obj))
+      .filter((p) => rectsIntersect(worldAABB(p.obj, s.doc), box));
+    if (!others.length) continue;
+    const rings = unionRings([worldRings(pl.obj), ...others.map((p) => worldRings(p.obj))].flat());
+    if (!rings.length) continue;
+    const merged = pathFromRings(rings, { fill: pl.obj.fill, stroke: pl.obj.stroke, sw: pl.obj.sw, alpha: pl.obj.alpha });
+    if (!merged) continue;
+    beginGesture();
+    replaceObjects(new Set([pl.obj.id, ...others.map((p) => p.obj.id)]), merged, pl.layer.id);
+    endGesture("Merge Drawing");
+    pending.add(merged.id);
+    set({ selIds: [merged.id] });
+  }
+}
+
+/**
+ * Convert the stroke of every selected shape into filled outlines (Animate's
+ * Modify ▸ Shape ▸ Convert Lines to Fills). Curves are flattened, joins and caps
+ * are round, and a holed shape yields one outline per boundary.
+ */
+export function strokeToFill() {
+  const s = getState();
+  const objs = selectedObjs(s).filter(isShape);
+  const work = objs.filter((o) => o.stroke && o.sw > 0);
+  if (!work.length) return toast("Select shapes that have a stroke first");
+  const built: { ids: string[]; paths: PathObj[] }[] = [];
+  for (const o of work) {
+    const { rings, closed } = localRings(o, 8);
+    if (!rings.length) continue;
+    const bands: PathObj[] = [];
+    rings.forEach((ring, i) => {
+      const isOuter = i === 0;
+      const outline = expandStroke(ring, o.sw, isOuter ? closed : true);
+      const band = pathFromRings(outline, { fill: o.stroke, stroke: null, sw: 0, alpha: o.alpha }, false);
+      if (!band) return;
+      keepTransform(o, band);
+      bands.push(band);
+    });
+    if (bands.length) built.push({ ids: [o.id], paths: bands });
+  }
+  if (!built.length) return toast("Nothing to convert");
+  beginGesture();
+  mutateLayers("Convert Stroke to Fill", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      const out: Obj[] = [];
+      for (const o of kf.objs) {
+        const hit = built.find((b) => b.ids.includes(o.id));
+        if (!hit) {
+          out.push(o);
+          continue;
+        }
+        out.push(...hit.paths);
+      }
+      kf.objs = out;
+    }
+  });
+  endGesture("Convert Stroke to Fill");
+  const all = built.flatMap((b) => b.paths);
+  set({ selIds: all.map((p) => p.id) });
+  toast(`Converted ${built.length} stroke${built.length === 1 ? "" : "s"} to ${all.length} fill outline${all.length === 1 ? "" : "s"}`);
+}
+
+/** Grow (positive) or shrink (negative) selected fills by `amount` units. */
+export function expandFillSelection(amount: number) {
+  const s = getState();
+  const objs = selectedObjs(s).filter(isShape);
+  if (!objs.length) return toast("Select a fill to expand");
+  const built: { id: string; path: PathObj }[] = [];
+  for (const o of objs) {
+    const rings = localRings(o, 10).rings;
+    if (!rings.length) continue;
+    const grown = expandFill(rings, amount);
+    const path = pathFromRings(grown, { fill: o.fill, stroke: o.stroke, sw: o.sw, alpha: o.alpha }, false);
+    if (!path) continue;
+    keepTransform(o, path);
+    built.push({ id: o.id, path });
+  }
+  if (!built.length) return toast("That expansion emptied the shape — try a smaller amount");
+  beginGesture();
+  mutateLayers(amount > 0 ? "Expand Fill" : "Contract Fill", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      const out: Obj[] = [];
+      for (const o of kf.objs) {
+        const hit = built.find((b) => b.id === o.id);
+        out.push(hit ? hit.path : o);
+      }
+      kf.objs = out;
+    }
+  });
+  endGesture(amount > 0 ? "Expand Fill" : "Contract Fill");
+  set({ selIds: built.map((b) => b.path.id) });
 }
 
 // ------------------------------------------------------------------ symbols

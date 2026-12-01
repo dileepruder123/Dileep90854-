@@ -239,6 +239,7 @@ function AudioSection() {
 function ToolSection() {
   const tool = useStore((s) => s.tool);
   const o = useStore((s) => s.toolOpts);
+  const mergeMode = useStore((s) => !!s.doc.meta?.mergeDrawing);
   const fill = useStore((s) => s.fill);
   const stroke = useStore((s) => s.stroke);
   const sw = useStore((s) => s.sw);
@@ -276,7 +277,12 @@ function ToolSection() {
       {tool === "brush" && (
         <>
           <NumField label="S" suffix="px · size" value={o.brushSize} min={1} max={200} decimals={0} onChange={(v) => setO({ brushSize: v })} />
-          <Select value={o.brushMode} onChange={(v) => setO({ brushMode: v })} options={[{ v: "fluid", l: "Fluid brush (pressure / speed)" }, { v: "classic", l: "Classic brush (constant width)" }]} className="w-full" />
+          <Select value={o.brushMode} onChange={(v) => setO({ brushMode: v })} options={[{ v: "fluid", l: "Fluid brush (pressure + speed)" }, { v: "classic", l: "Classic brush (pressure only)" }]} className="w-full" />
+          <NumField label="T" suffix="% · end taper" value={o.brushTaper} min={0} max={100} decimals={0} onChange={(v) => setO({ brushTaper: v })} />
+          {o.brushMode === "fluid" && (
+            <NumField label="M" suffix="% · width smoothing" value={o.brushSmoothing} min={0} max={100} decimals={0} onChange={(v) => setO({ brushSmoothing: v })} />
+          )}
+          <Check checked={o.brushPressure} onChange={(v) => setO({ brushPressure: v })} label="Stylus pressure" />
         </>
       )}
       {tool === "pencil" && (
@@ -294,6 +300,9 @@ function ToolSection() {
         </>
       )}
       {tool === "text" && <ColorField label="Color" value={typeof fill === "string" ? fill : "#ffffff"} alpha onChange={(c) => A.applyFill(c)} />}
+      {["rect", "oval", "star", "line", "pencil", "brush"].includes(tool) && (
+        <Check checked={mergeMode} onChange={(v) => A.setMergeDrawing(v)} label="Merge Drawing (fuse with shapes you touch)" />
+      )}
     </Section>
   );
 }

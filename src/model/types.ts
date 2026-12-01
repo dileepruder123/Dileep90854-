@@ -12,6 +12,10 @@ export interface Gradient {
   type: "linear" | "radial";
   stops: GradStop[];
   angle: number; // degrees, linear only
+  // --- v2 gradient transform (fractions of the object's bounding box) ---
+  gx?: number; // centre offset X, -0.5..0.5 of bbox width (default 0)
+  gy?: number; // centre offset Y, -0.5..0.5 of bbox height (default 0)
+  gr?: number; // radius / half-length multiplier (default 1)
 }
 export type Fill = string | Gradient | null;
 
@@ -125,6 +129,8 @@ export interface PathObj extends BaseObj {
   stroke: string | null;
   sw: number;
   strokeStyle?: StrokeStyle;
+  /** v2: additional sub-paths rendered with the even-odd rule (holes from boolean ops). */
+  holes?: PathNode[][];
 }
 export interface TextObj extends BaseObj {
   kind: "text";
@@ -288,6 +294,7 @@ export interface DocMeta {
   defaultSymbolType: SymbolType;
   exportScale: number; // default export scale
   colorProfile: "sRGB" | "Display P3" | "Adobe RGB"; // metadata only (canvas is sRGB)
+  mergeDrawing?: boolean; // v2 drawing mode: new shapes union with what they touch
   createdAt: string;
   modifiedAt: string;
   author: string;

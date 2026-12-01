@@ -177,6 +177,15 @@ function GradientEditor({ g, onChange }: { g: Gradient; onChange: (g: Gradient) 
         <NumField className="w-24" label="Pos" suffix="%" value={Math.round(g.stops[idx].o * 100)} min={0} max={100} decimals={0} onChange={(v) => onChange({ ...g, stops: g.stops.map((x, k) => (k === idx ? { ...x, o: v / 100 } : x)) })} />
         {g.type === "linear" && <NumField className="w-24" label="∠" suffix="°" value={g.angle} decimals={0} onChange={(v) => onChange({ ...g, angle: v })} />}
       </Row>
+      <div className="text-[10px] uppercase tracking-wide text-ink-300">Transform (drag the handles on stage)</div>
+      <Row>
+        <NumField className="w-24" label="X" suffix="%" value={Math.round((g.gx ?? 0) * 100)} min={-200} max={200} decimals={0} onChange={(v) => onChange({ ...g, gx: v / 100 })} />
+        <NumField className="w-24" label="Y" suffix="%" value={Math.round((g.gy ?? 0) * 100)} min={-200} max={200} decimals={0} onChange={(v) => onChange({ ...g, gy: v / 100 })} />
+        <NumField className="w-24" label="Scale" suffix="×" value={Math.round((g.gr ?? 1) * 100) / 100} min={0.05} max={20} decimals={2} onChange={(v) => onChange({ ...g, gr: v })} />
+      </Row>
+      {(g.gx || g.gy || (g.gr !== undefined && g.gr !== 1)) ? (
+        <Btn onClick={() => onChange({ ...g, gx: 0, gy: 0, gr: 1 })}>Reset gradient transform</Btn>
+      ) : null}
     </div>
   );
 }

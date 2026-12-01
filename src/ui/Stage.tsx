@@ -8,14 +8,14 @@ import {
 import { renderLayers, renderOnion } from "../engine/render";
 import {
   apply, bezierPoint, boundsOfObjs, buildPath as _bp, hitObject, invert, localBounds, nodeBounds, objMatrix, pointInPoly,
-  rectsIntersect, simplify, smoothNodes, worldAABB, worldCorners, type Pt, type Rect,
+  rectsIntersect, simplify, smoothNodes, worldAABB, worldCorners, type Mat, type Pt, type Rect,
 } from "../engine/geometry";
 import { applyEase } from "../engine/easing";
 import { keyAt, nextAdjacent } from "../engine/timeline";
 import { onAssetChange } from "../engine/assets";
 import { cameraAt } from "../engine/camera";
 import { bonesAtFrame, solveFK } from "../engine/rig";
-import type { Obj, PathNode, ShapeObj } from "../model/types";
+import type { Fill, Gradient, Obj, PathNode, ShapeObj } from "../model/types";
 import { mkOval, mkPath, mkRect, mkStar, node } from "../model/factory";
 import { openContextMenu, cx, IconBtn } from "./common";
 import { fontString, measureText } from "../engine/geometry";
@@ -38,7 +38,11 @@ type Drag =
   | { t: "lasso"; pts: Pt[] }
   | { t: "guide"; id: string; axis: "h" | "v" }
   | { t: "erase" }
-  | { t: "pen"; idx: number };
+  | { t: "pen"; idx: number }
+  | {
+      t: "grad"; id: string; mode: "move" | "scale";
+      b: Rect; inv: Mat; start: Gradient; anchor: Pt; base: number;
+    };
 
 interface Preview {
   mouse: Pt | null;
@@ -54,37 +58,94 @@ function recenter(nodes: PathNode[], closed: boolean) {
   return { x: cx, y: cy, nodes: nodes.map((n) => ({ ...n, x: n.x - cx, y: n.y - cy })) };
 }
 
-function brushOutline(
-  raw: { p: Pt; pr: number; t: number }[], size: number, fluid: boolean, zoom: number,
-): Pt[] {
+function isShapeObj(o: Obj): o is ShapeObj {
+  return o.kind === "rect" || o.kind === "oval" || o.kind === "star" || o.kind === "path";
+}
+
+function gradFill(o: Obj | null): Gradient | null {
+  if (!o || !isShapeObj(o)) return null;
+  const f: Fill = o.fill;
+  return f && typeof f !== "string" ? f : null;
+}
+
+/** Gradient centre in the object's local coordinate space. */
+function gradCentre(b: Rect, f: Gradient): Pt {
+  return [b.x + b.w / 2 + (f.gx ?? 0) * b.w, b.y + b.h / 2 + (f.gy ?? 0) * b.h];
+}
+
+/** Axis angle (radians) and half-length of the gradient at its current scale. */
+function gradAxis(b: Rect, f: Gradient): { angle: number; len: number; base: number } {
+  const k = f.gr ?? 1;
+  if (f.type === "linear") {
+    const angle = (f.angle * Math.PI) / 180;
+    const base = (Math.abs(Math.cos(angle)) * b.w + Math.abs(Math.sin(angle)) * b.h) / 2 || 1;
+    return { angle, len: base * k, base };
+  }
+  const base = Math.max(b.w, b.h) / 2 || 1;
+  return { angle: Math.PI / 2, len: base * k, base };
+}
+
+interface BrushOpts {
+  size: number;
+  fluid: boolean;
+  taper: number; // 0-100, fraction of the stroke that tapers at each end
+  pressure: boolean; // honour stylus pressure (ignored when the device has none)
+  smoothing: number; // 0-100, width smoothing strength
+  zoom: number;
+}
+
+/**
+ * Turn a raw pointer polyline into a closed brush outline. Width is driven by
+ * stylus pressure (when the device reports it), speed (fluid brush), and an
+ * end taper measured in arc length, so the same stroke looks the same at any
+ * zoom level.
+ */
+function brushOutline(raw: { p: Pt; pr: number; t: number }[], o: BrushOpts): Pt[] {
   // resample
-  const minD = Math.max(0.8, 1.5 / zoom);
+  const minD = Math.max(0.8, 1.5 / o.zoom);
   const pts: { p: Pt; pr: number; t: number }[] = [];
   for (const r of raw) {
     const last = pts[pts.length - 1];
     if (!last || Math.hypot(r.p[0] - last.p[0], r.p[1] - last.p[1]) >= minD) pts.push(r);
   }
-  const R = size / 2;
+  const R = o.size / 2;
   if (pts.length < 2) {
     const c = pts[0]?.p ?? [0, 0];
     return Array.from({ length: 14 }, (_, i) => [c[0] + Math.cos((i / 14) * Math.PI * 2) * R, c[1] + Math.sin((i / 14) * Math.PI * 2) * R] as Pt);
   }
-  // radii
+
+  // radii: base width, pressure, speed
   let radii = pts.map((pt, i) => {
-    if (!fluid) return R;
+    const pen = o.pressure && pt.pr > 0 ? 0.12 + pt.pr * 0.88 : 1;
+    if (!o.fluid) return R * pen;
     let v = 0;
     if (i > 0) v = Math.hypot(pt.p[0] - pts[i - 1].p[0], pt.p[1] - pts[i - 1].p[1]) / Math.max(1, pt.t - pts[i - 1].t);
-    const speedK = 1 - Math.min(0.65, v * 0.12 * zoom);
-    const pen = pt.pr > 0 && pt.pr !== 0.5 ? 0.25 + pt.pr * 0.85 : 1;
-    return R * Math.max(0.2, pen === 1 ? speedK : pen);
+    const speedK = 1 - Math.min(0.55, v * 0.12 * o.zoom);
+    return R * Math.max(0.15, pen === 1 ? speedK : pen * 0.5 + speedK * 0.5);
   });
-  if (fluid) {
-    for (let pass = 0; pass < 3; pass++) {
-      radii = radii.map((r, i) => (radii[Math.max(0, i - 1)] + r * 2 + radii[Math.min(radii.length - 1, i + 1)]) / 4);
-    }
-    const n = radii.length;
-    radii = radii.map((r, i) => r * Math.min(1, 0.25 + (i / 6) * 0.75, 0.2 + ((n - 1 - i) / 8) * 0.8));
+
+  // width smoothing (fluid brush): box blur passes over the radius profile
+  const passes = o.fluid ? Math.round((o.smoothing / 100) * 4) : Math.round((o.smoothing / 100) * 2);
+  for (let pass = 0; pass < passes; pass++) {
+    radii = radii.map((r, i) => (radii[Math.max(0, i - 1)] + r * 2 + radii[Math.min(radii.length - 1, i + 1)]) / 4);
   }
+
+  // end taper by arc length
+  const taper = Math.max(0, Math.min(100, o.taper)) / 100;
+  if (taper > 0.001) {
+    const total: number[] = [0];
+    for (let i = 1; i < pts.length; i++) {
+      total.push(total[i - 1] + Math.hypot(pts[i].p[0] - pts[i - 1].p[0], pts[i].p[1] - pts[i - 1].p[1]));
+    }
+    const L = total[total.length - 1];
+    const ramp = Math.max(1e-6, (taper * L) / 2);
+    radii = radii.map((r, i) => {
+      const f = Math.min(1, total[i] / ramp, (L - total[i]) / ramp);
+      const k = 0.06 + 0.94 * Math.max(0, Math.min(1, f));
+      return r * k;
+    });
+  }
+
   const left: Pt[] = [];
   const right: Pt[] = [];
   const n = pts.length;
@@ -353,6 +414,42 @@ export default function Stage() {
       ctx.fill();
       ctx.stroke();
     };
+    // gradient transform handles (single shape with a gradient fill)
+    const gFill = gradFill(one);
+    if (one && gFill) {
+      const b = localBounds(one, d);
+      const M = objMatrix(one);
+      const gc = gradCentre(b, gFill);
+      const ax = gradAxis(b, gFill);
+      const cS = toScreen(apply(M, gc[0], gc[1]), s);
+      const eS = toScreen(apply(M, gc[0] + Math.cos(ax.angle) * ax.len, gc[1] + Math.sin(ax.angle) * ax.len), s);
+      ctx.save();
+      ctx.setLineDash([5, 3]);
+      ctx.strokeStyle = "rgba(255,255,255,0.85)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cS[0], cS[1]);
+      ctx.lineTo(eS[0], eS[1]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(cS[0], cS[1], 6, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(30,32,40,0.85)";
+      ctx.fill();
+      ctx.strokeStyle = "#fff";
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cS[0], cS[1], 2, 0, Math.PI * 2);
+      ctx.fillStyle = "#fff";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(eS[0], eS[1], 5, 0, Math.PI * 2);
+      ctx.fillStyle = "#fff";
+      ctx.fill();
+      ctx.strokeStyle = acc;
+      ctx.stroke();
+      ctx.restore();
+    }
     if (one && s.tool === "transform") {
       const b = localBounds(one, d);
       const M = objMatrix(one);
@@ -956,6 +1053,31 @@ export default function Stage() {
         }
         const sel = selectedPlaced(s);
         const one = sel.length === 1 ? sel[0].obj : null;
+        // gradient transform handles hit test
+        if (one) {
+          const gf = gradFill(one);
+          if (gf) {
+            const gb = localBounds(one, s.doc);
+            const GM = objMatrix(one);
+            const invM = invert(GM);
+            const gc = gradCentre(gb, gf);
+            const ga = gradAxis(gb, gf);
+            const cS = sp(apply(GM, gc[0], gc[1]));
+            const eS = sp(apply(GM, gc[0] + Math.cos(ga.angle) * ga.len, gc[1] + Math.sin(ga.angle) * ga.len));
+            if (invM) {
+              if (Math.hypot(cS[0] - sx, cS[1] - sy) < 9) {
+                beginGesture();
+                drag.current = { t: "grad", id: one.id, mode: "move", b: gb, inv: invM, start: structuredClone(gf), anchor: gc, base: ga.base };
+                return;
+              }
+              if (Math.hypot(eS[0] - sx, eS[1] - sy) < 9) {
+                beginGesture();
+                drag.current = { t: "grad", id: one.id, mode: "scale", b: gb, inv: invM, start: structuredClone(gf), anchor: gc, base: ga.base };
+                return;
+              }
+            }
+          }
+        }
         // transform handles
         if (one && s.tool === "transform") {
           const b = localBounds(one, s.doc);
@@ -1238,6 +1360,36 @@ export default function Stage() {
         });
         break;
       }
+      case "grad": {
+        const lp = apply(dr.inv, p[0], p[1]);
+        const id = dr.id;
+        const b = dr.b;
+        if (dr.mode === "move") {
+          const dx = (lp[0] - dr.anchor[0]) / (b.w || 1);
+          const dy = (lp[1] - dr.anchor[1]) / (b.h || 1);
+          A.editObjects("Gradient", [id], (ob) => {
+            const f = gradFill(ob);
+            if (!f) return;
+            f.gx = Math.max(-2, Math.min(2, (dr.start.gx ?? 0) + dx));
+            f.gy = Math.max(-2, Math.min(2, (dr.start.gy ?? 0) + dy));
+          });
+        } else {
+          const angle = Math.atan2(lp[1] - dr.anchor[1], lp[0] - dr.anchor[0]);
+          const dist = Math.hypot(lp[0] - dr.anchor[0], lp[1] - dr.anchor[1]);
+          A.editObjects("Gradient", [id], (ob) => {
+            const f = gradFill(ob);
+            if (!f) return;
+            if (f.type === "linear") {
+              f.angle = Math.round((angle * 180) / Math.PI);
+              const base = (Math.abs(Math.cos(angle)) * b.w + Math.abs(Math.sin(angle)) * b.h) / 2 || 1;
+              f.gr = Math.max(0.05, Math.min(20, dist / base));
+            } else {
+              f.gr = Math.max(0.05, Math.min(20, dist / (dr.base || 1)));
+            }
+          });
+        }
+        break;
+      }
       case "rotate": {
         const o = dr.o;
         let rot = o.rot + ((Math.atan2(p[1] - dr.c[1], p[0] - dr.c[0]) - dr.a0) * 180) / Math.PI;
@@ -1357,6 +1509,9 @@ export default function Stage() {
       case "scale":
         endGesture("Scale");
         break;
+      case "grad":
+        endGesture(dr.mode === "move" ? "Gradient Position" : "Gradient Scale");
+        break;
       case "rotate":
         endGesture("Rotate");
         break;
@@ -1383,20 +1538,17 @@ export default function Stage() {
       }
       case "lasso": {
         if (dr.pts.length > 3) {
-          const ids = resolvedAll(s)
-            .filter((pl) => {
-              if (!pl.layer.visible || pl.layer.locked) return false;
-              const b = worldAABB(pl.obj, s.doc);
-              return pointInPoly([b.x + b.w / 2, b.y + b.h / 2], dr.pts) || worldCorners(pl.obj, s.doc).some((c) => pointInPoly(c, dr.pts));
-            })
-            .map((pl) => pl.obj.id);
-          A.selectIds(ids, e.shiftKey);
+          // Alt selects only objects fully inside the loop.
+          A.selectInPoly(dr.pts, e.altKey ? "contain" : "touch", e.shiftKey);
         }
         break;
       }
       case "draw": {
         const o = shapeFromDrag(dr, s);
-        if (o) A.addObjects([o], "Draw " + dr.tool);
+        if (o) {
+          A.addObjects([o], "Draw " + dr.tool);
+          A.mergeDrawn([o.id]);
+        }
         break;
       }
       case "free": {
@@ -1412,11 +1564,21 @@ export default function Stage() {
   function commitFree(raw: { p: Pt; pr: number; t: number }[], s: S) {
     const z = s.view.zoom;
     if (s.tool === "brush") {
-      const poly = brushOutline(raw, s.toolOpts.brushSize, s.toolOpts.brushMode === "fluid", z);
+      const to = s.toolOpts;
+      const poly = brushOutline(raw, {
+        size: to.brushSize,
+        fluid: to.brushMode === "fluid",
+        taper: to.brushTaper,
+        pressure: to.brushPressure,
+        smoothing: to.brushSmoothing,
+        zoom: z,
+      });
       const simp = simplify(poly, 0.25 / z);
       const nodes = smoothNodes(simp, true, 0.6);
       const r = recenter(nodes, true);
-      A.addObjects([mkPath(r.x, r.y, r.nodes, true, { fill: s.fill ?? "#ffffff", stroke: null, sw: 0 })], "Brush");
+      const obj = mkPath(r.x, r.y, r.nodes, true, { fill: s.fill ?? "#ffffff", stroke: null, sw: 0 });
+      A.addObjects([obj], "Brush");
+      A.mergeDrawn([obj.id]);
       return;
     }
     const pts = raw.map((r) => r.p);
@@ -1427,7 +1589,9 @@ export default function Stage() {
     const closed = pts.length > 8 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 8 / z;
     const nodes = mode === "straighten" ? simp.map((q) => node(q[0], q[1])) : smoothNodes(simp, false, 0.8);
     const r = recenter(nodes, closed);
-    A.addObjects([mkPath(r.x, r.y, r.nodes, closed, { fill: null, stroke: s.stroke ?? (typeof s.fill === "string" ? s.fill : "#ffffff"), sw: s.sw })], "Pencil");
+    const drawn = mkPath(r.x, r.y, r.nodes, closed, { fill: null, stroke: s.stroke ?? (typeof s.fill === "string" ? s.fill : "#ffffff"), sw: s.sw });
+    A.addObjects([drawn], "Pencil");
+    A.mergeDrawn([drawn.id]);
   }
 
   function onDouble(e: React.MouseEvent<HTMLCanvasElement>) {
@@ -1482,6 +1646,7 @@ export default function Stage() {
     const hit = pick(p, 4, s);
     if (hit && !s.selIds.includes(hit.obj.id)) A.selectIds([hit.obj.id]);
     const has = (hit ? 1 : s.selIds.length) > 0;
+    const shapeSel = resolvedAll(s).filter((pl) => s.selIds.includes(pl.obj.id) && isShapeObj(pl.obj)).length >= 2;
     const sym = hit?.obj.kind === "symbol" ? hit.obj : null;
     openContextMenu(e.clientX, e.clientY, [
       ...(sym ? [{ label: "Edit Symbol", onClick: () => A.enterSymbol(sym.symbolId) }, { sep: true }] : []),
@@ -1494,6 +1659,12 @@ export default function Stage() {
       { sep: true },
       { label: "Convert to Symbol…", shortcut: "F8", disabled: !has, onClick: () => set({ modal: "convert" }) },
       { label: "Break Apart", shortcut: "Ctrl+B", disabled: !has, onClick: A.breakApart },
+      { sep: true },
+      { label: "Combine: Union", shortcut: "Ctrl+Alt+U", disabled: !shapeSel, onClick: () => A.combineShapes("union") },
+      { label: "Combine: Subtract", disabled: !shapeSel, onClick: () => A.combineShapes("subtract") },
+      { label: "Combine: Intersect", disabled: !shapeSel, onClick: () => A.combineShapes("intersect") },
+      { label: "Combine: Exclude Overlap", disabled: !shapeSel, onClick: () => A.combineShapes("exclude") },
+      { label: "Convert Lines to Fills", disabled: !has, onClick: A.strokeToFill },
       { sep: true },
       { label: "Bring to Front", disabled: !has, onClick: () => A.arrange("front") },
       { label: "Bring Forward", disabled: !has, onClick: () => A.arrange("forward") },

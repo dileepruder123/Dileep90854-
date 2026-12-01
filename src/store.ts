@@ -19,6 +19,9 @@ export interface ToolOpts {
   inner: number;
   brushSize: number;
   brushMode: "classic" | "fluid";
+  brushTaper: number; // 0-100: how far the ends taper to a point
+  brushPressure: boolean; // honour stylus pressure when available
+  brushSmoothing: number; // 0-100: width smoothing strength
   smooth: "smooth" | "straighten" | "ink";
   eraserMode: "objects" | "fills" | "lines" | "selected";
   eraserSize: number;
@@ -122,6 +125,7 @@ function initial(): S {
     tool: "select",
     toolOpts: {
       radius: 0, sides: 5, star: true, depth: 50, inner: 0, brushSize: 18, brushMode: "fluid",
+      brushTaper: 60, brushPressure: true, brushSmoothing: 50,
       smooth: "smooth", eraserMode: "objects", eraserSize: 14,
     },
     fill: getPrefs().defaultFill,

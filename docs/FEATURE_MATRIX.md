@@ -56,12 +56,16 @@ Status key: **Complete** = works end-to-end (saved, rendered, exported).
 | Feature | Status | Evidence |
 |---|---|---|
 | Select / subselect / transform / lasso / pen / pencil / brush / line / rect / oval / star / text / bucket / ink / eyedropper / eraser / hand / zoom | Complete | `Toolbar.tsx`, `Stage.tsx` |
-| Polygon lasso / gradient transform / object+bitmap selection | Missing | — |
-| Invert / select-similar / by-type/color / lock / hide / isolate / group / paste-attributes | Missing → **Phase 2** | copy/paste/duplicate/arrange/align/distribute/flip exist |
+| Polygon lasso (touch or Alt=contain) / gradient transform handles / object selection | Complete | `Stage.tsx` lasso + grad drag, `Panels.tsx` gradient transform fields |
+| Invert / by-type / select-in-layer selection | Complete | `actions.invertSelection/selectByKind/selectAllOnActiveLayer/selectInPoly` |
+| Select-similar / lock / hide / isolate / group / paste-attributes | Missing → later phase | copy/paste/duplicate/arrange/align/distribute/flip exist |
 | Rounded-rect corner radius, oval arc/inner, star sides/depth | Complete | `RectObj.r`, `OvalObj.a0/a1/inner`, `StarObj` |
 | Polyline / polygon / spiral / arc / donut as tools | Partial | only via star/oval params; no dedicated tools |
-| Object Drawing vs Merge Drawing | Partial | all shapes are independent objects (= Object Drawing). Merge + boolean ops (union/subtract/intersect) = **External** (needs polygon-boolean lib, e.g. martinez/paper.js) — not faked |
-| Brush: size/mode/smoothing/stabilisation | Partial | `ToolOpts.brushSize/brushMode/smooth` — no taper/angle/texture/presets |
+| Object Drawing vs Merge Drawing | Complete | `doc.meta.mergeDrawing` toggle (Modify ▸ Merge Drawing Mode); drawn/brush shapes union with what they touch via `engine/boolean.ts` |
+| Boolean ops: union / subtract / intersect / exclude (pen tool shapes, context menu, Modify menu) | Complete | `engine/boolean.ts` (polygon booleans, no dependency), `actions.combineShapes` |
+| Convert lines to fills / expand / contract fill | Complete | `actions.strokeToFill`, `actions.expandFillSelection` |
+| Brush: size / classic-fluid / taper / pressure / width smoothing | Complete | `ToolOpts.brushSize/brushMode/brushTaper/brushPressure/brushSmoothing`, `Stage.brushOutline` |
+| Brush angle / texture / brush presets | Missing → later phase | single round brush only |
 | Path simplify / smooth | Partial | `geometry.simplify/smoothNodes` exist but no UI action |
 | Color: HSV pad + RGBA + hex + alpha + swatches + gradient editor | Complete | `Panels.tsx` |
 | Bitmap/pattern fill, stroke dash/cap/join/miter/variable-width | Missing → **Phase 2** | stroke is color+width only |
@@ -139,5 +143,6 @@ expanded doc settings + presets, Classic Tween, property keyframes, motion prese
 Frame Picker, blend modes, filter stack, stroke styles, camera, bone/IK rig,
 Image Trace, JS scripting (isolated), sprite-sheet + editable HTML5 export,
 Preferences + Accessibility panels, new workspaces, and a node:test suite.
-Boolean merge ops, WebGL, 3D/VR, SWF/ActionScript, MP4, PSD/AI stay **External**
-and are labelled as such in-app — never faked.
+WebGL, 3D/VR, SWF/ActionScript, MP4, PSD/AI stay **External** and are labelled as
+such in-app — never faked. Polygon booleans are implemented in-repo
+(`src/engine/boolean.ts`) and drive combine, merge drawing and stroke/fill expansion.

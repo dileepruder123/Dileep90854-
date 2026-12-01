@@ -284,8 +284,13 @@ export function buildPath(o: Obj): Path2D | null {
       p.closePath();
       return p;
     }
-    case "path":
-      return nodesToPath(o.nodes, o.closed);
+    case "path": {
+      const p = nodesToPath(o.nodes, o.closed);
+      // Boolean results can carry hole sub-paths; appended to the same Path2D so
+      // an even-odd fill punches them out.
+      for (const hole of o.holes ?? []) nodesToPath(hole, true, p);
+      return p;
+    }
     default:
       return null;
   }

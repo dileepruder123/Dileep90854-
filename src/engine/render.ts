@@ -249,15 +249,16 @@ function drawObject(ctx: CanvasRenderingContext2D, ob: Obj, info: DrawInfo, o: R
 export function fillStyleFor(ctx: CanvasRenderingContext2D, f: Fill, b: Rect): string | CanvasGradient {
   if (!f) return "transparent";
   if (typeof f === "string") return f;
-  const cx = b.x + b.w / 2;
-  const cy = b.y + b.h / 2;
+  const cx = b.x + b.w / 2 + (f.gx ?? 0) * b.w;
+  const cy = b.y + b.h / 2 + (f.gy ?? 0) * b.h;
+  const k = f.gr ?? 1;
   let g: CanvasGradient;
   if (f.type === "linear") {
     const a = (f.angle * Math.PI) / 180;
-    const half = (Math.abs(Math.cos(a)) * b.w + Math.abs(Math.sin(a)) * b.h) / 2 || 1;
+    const half = ((Math.abs(Math.cos(a)) * b.w + Math.abs(Math.sin(a)) * b.h) / 2 || 1) * k;
     g = ctx.createLinearGradient(cx - Math.cos(a) * half, cy - Math.sin(a) * half, cx + Math.cos(a) * half, cy + Math.sin(a) * half);
   } else {
-    g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(b.w, b.h) / 2 || 1);
+    g = ctx.createRadialGradient(cx, cy, 0, cx, cy, (Math.max(b.w, b.h) / 2 || 1) * k);
   }
   const stops = [...f.stops].sort((p, q) => p.o - q.o);
   for (const s of stops) g.addColorStop(Math.max(0, Math.min(1, s.o)), s.c);
@@ -326,7 +327,8 @@ function drawCore(ctx: CanvasRenderingContext2D, ob: Obj, info: DrawInfo, o: Ren
       }
       if (ob.fill) {
         ctx.fillStyle = fillStyleFor(ctx, ob.fill, localBounds(ob, o.doc));
-        ctx.fill(path, "nonzero");
+        // Path objects with hole sub-paths always fill even-odd.
+        ctx.fill(path, ob.kind === "path" && ob.holes?.length ? "evenodd" : "nonzero");
       }
       if (ob.stroke && ob.sw > 0) {
         ctx.lineWidth = ob.sw;

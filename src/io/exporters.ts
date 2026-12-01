@@ -233,10 +233,12 @@ function shapeD(o: Exclude<Obj, { kind: "text" | "symbol" | "bitmap" }>): { d: s
     return { d: "M" + pts.join(" L") + "Z", evenodd: false };
   }
   const s = shapeToNodes(o);
+  const holes = o.kind === "path" ? o.holes ?? [] : [];
+  const holeD = holes.map((h) => nodesD(h, true)).join("");
   if (o.kind === "star" || (o.kind === "rect" && o.r <= 0.01)) {
-    return { d: "M" + s.nodes.map((n) => `${num(n.x)} ${num(n.y)}`).join(" L") + "Z", evenodd: false };
+    return { d: "M" + s.nodes.map((n) => `${num(n.x)} ${num(n.y)}`).join(" L") + "Z" + holeD, evenodd: holes.length > 0 };
   }
-  return { d: nodesD(s.nodes, s.closed), evenodd: false };
+  return { d: nodesD(s.nodes, s.closed) + holeD, evenodd: holes.length > 0 };
 }
 
 export function frameToSVG(doc: Doc, frame: number): string {
@@ -258,14 +260,15 @@ export function frameToSVG(doc: Doc, frame: number): string {
         return `<stop offset="${num(s.o)}" stop-color="rgb(${r},${g},${bl})" stop-opacity="${num(a)}"/>`;
       })
       .join("");
-    const cx = b.x + b.w / 2;
-    const cy = b.y + b.h / 2;
+    const cx = b.x + b.w / 2 + (f.gx ?? 0) * b.w;
+    const cy = b.y + b.h / 2 + (f.gy ?? 0) * b.h;
+    const gk = f.gr ?? 1;
     if (f.type === "linear") {
       const a = (f.angle * Math.PI) / 180;
-      const half = (Math.abs(Math.cos(a)) * b.w + Math.abs(Math.sin(a)) * b.h) / 2 || 1;
+      const half = ((Math.abs(Math.cos(a)) * b.w + Math.abs(Math.sin(a)) * b.h) / 2 || 1) * gk;
       defs.push(`<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${num(cx - Math.cos(a) * half)}" y1="${num(cy - Math.sin(a) * half)}" x2="${num(cx + Math.cos(a) * half)}" y2="${num(cy + Math.sin(a) * half)}">${stops}</linearGradient>`);
     } else {
-      defs.push(`<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${num(cx)}" cy="${num(cy)}" r="${num(Math.max(b.w, b.h) / 2 || 1)}">${stops}</radialGradient>`);
+      defs.push(`<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${num(cx)}" cy="${num(cy)}" r="${num((Math.max(b.w, b.h) / 2 || 1) * gk)}">${stops}</radialGradient>`);
     }
     return `${attr}="url(#${id})"`;
   };
@@ -524,15 +527,16 @@ export interface VecFrameData {
 function vecPaint(f: Fill, b: Rect): VecPaint | null {
   if (!f) return null;
   if (typeof f === "string") return { c: f };
-  const cx = b.x + b.w / 2;
-  const cy = b.y + b.h / 2;
+  const cx = b.x + b.w / 2 + (f.gx ?? 0) * b.w;
+  const cy = b.y + b.h / 2 + (f.gy ?? 0) * b.h;
+  const k = f.gr ?? 1;
   const stops = [...f.stops].sort((p, q) => p.o - q.o).map((s) => ({ o: s.o, c: s.c }));
   if (f.type === "linear") {
     const a = (f.angle * Math.PI) / 180;
-    const half = (Math.abs(Math.cos(a)) * b.w + Math.abs(Math.sin(a)) * b.h) / 2 || 1;
+    const half = ((Math.abs(Math.cos(a)) * b.w + Math.abs(Math.sin(a)) * b.h) / 2 || 1) * k;
     return { g: { type: "linear", x: cx, y: cy, r: half, angle: f.angle, stops } };
   }
-  return { g: { type: "radial", x: cx, y: cy, r: Math.max(b.w, b.h) / 2 || 1, angle: 0, stops } };
+  return { g: { type: "radial", x: cx, y: cy, r: (Math.max(b.w, b.h) / 2 || 1) * k, angle: 0, stops } };
 }
 
 /**
