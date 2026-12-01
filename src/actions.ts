@@ -1,0 +1,861 @@
+import type { AudioClip, Doc, Fill, Keyframe, Layer, LayerType, Obj, PathNode, ShapeObj, SymbolType, Tween } from "./model/types";
+import {
+  mkBitmap, mkLayer, mkSymbol, mkSymbolInstance, mkTween, mkText, mkPath, uid,
+} from "./model/factory";
+import {
+  activeLayer, beginGesture, curLayers, endGesture, getState, mutate, mutateLayers, resolvedAll, selectedObjs,
+  selectedPlaced, set, toast, undo, redo, type ToolId,
+} from "./store";
+import {
+  apply, boundsOfObjs, decompose, localBounds, measureText, mul, objMatrix, shapeToNodes, worldAABB, type Rect,
+} from "./engine/geometry";
+import {
+  clearKeyframe, createTween, cutRange, editableKeyframe, insertFrames, insertKeyframe, keyAt,
+  nextAdjacent, removeFrames, resolveLayer, sortKeys, timelineLength,
+} from "./engine/timeline";
+import { registerImage, registerSound, getSound } from "./engine/assets";
+
+export { beginGesture, endGesture, undo, redo };
+const clone = <T,>(v: T): T => structuredClone(v);
+
+export const stageSize = { w: 800, h: 500 };
+
+// ------------------------------------------------------------------ tools & styling
+export function setTool(tool: ToolId) {
+  set({ tool, editingText: null });
+}
+
+function isShape(o: Obj): o is ShapeObj {
+  return o.kind === "rect" || o.kind === "oval" || o.kind === "star" || o.kind === "path";
+}
+
+export function freshObj(o: Obj): Obj {
+  const c = clone(o);
+  c.id = uid();
+  return c;
+}
+
+export function stageRect(): Rect {
+  const s = getState();
+  return s.editStack.length ? { x: -s.doc.w / 2, y: -s.doc.h / 2, w: s.doc.w, h: s.doc.h } : { x: 0, y: 0, w: s.doc.w, h: s.doc.h };
+}
+
+// ------------------------------------------------------------------ selection
+function syncStyles() {
+  const objs = selectedObjs();
+  if (objs.length !== 1) return;
+  const o = objs[0];
+  if (isShape(o)) set({ fill: o.fill, stroke: o.stroke, sw: o.sw });
+  else if (o.kind === "text") set({ fill: o.color });
+}
+export function selectIds(ids: string[], add = false) {
+  const s = getState();
+  const next = add ? Array.from(new Set([...s.selIds, ...ids])) : ids;
+  const patch: Partial<typeof s> = { selIds: next, editingText: null };
+  const first = resolvedAll(s).find((p) => next.includes(p.obj.id));
+  if (first && first.layer.id !== s.activeLayerId) patch.activeLayerId = first.layer.id;
+  set(patch);
+  syncStyles();
+}
+export function toggleSelect(id: string) {
+  const s = getState();
+  selectIds(s.selIds.includes(id) ? s.selIds.filter((x) => x !== id) : [...s.selIds, id]);
+}
+export function selectAll() {
+  const s = getState();
+  selectIds(resolvedAll(s).filter((p) => p.layer.visible && !p.layer.locked).map((p) => p.obj.id));
+}
+export function deselect() {
+  set({ selIds: [], editingText: null });
+}
+
+// ------------------------------------------------------------------ object editing
+export function editObjects(label: string, ids: string[], fn: (o: Obj) => void) {
+  if (!ids.length) return;
+  const f = getState().frame;
+  mutateLayers(label, (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const res = resolveLayer(l, f);
+      if (!res || !res.objs.some((o) => ids.includes(o.id))) continue;
+      const kf = editableKeyframe(l, f);
+      for (const o of kf.objs) if (ids.includes(o.id)) fn(o);
+    }
+  });
+}
+export function updateSelected(label: string, fn: (o: Obj) => void) {
+  editObjects(label, getState().selIds, fn);
+}
+
+export function addObjects(objs: Obj[], label = "Add") {
+  const s = getState();
+  const l = activeLayer(s);
+  if (!l || l.type === "audio") return toast("Select a regular layer first");
+  if (l.locked) return toast("The active layer is locked");
+  if (!l.visible) return toast("The active layer is hidden");
+  mutateLayers(label, (layers) => {
+    const L = layers.find((x) => x.id === l.id)!;
+    const kf = editableKeyframe(L, s.frame);
+    kf.objs.push(...objs);
+  });
+  set({ selIds: objs.map((o) => o.id) });
+}
+
+export function deleteSelected() {
+  const s = getState();
+  if (!s.selIds.length) return;
+  const ids = s.selIds;
+  const f = s.frame;
+  mutateLayers("Delete", (layers) => {
+    for (const l of layers) {
+      const res = resolveLayer(l, f);
+      if (!res || !res.objs.some((o) => ids.includes(o.id))) continue;
+      const kf = editableKeyframe(l, f);
+      kf.objs = kf.objs.filter((o) => !ids.includes(o.id));
+    }
+  });
+  set({ selIds: [] });
+}
+
+export function copySelected() {
+  const objs = selectedObjs();
+  if (!objs.length) return;
+  set({ clipObjs: clone(objs) });
+  toast(`Copied ${objs.length} object${objs.length > 1 ? "s" : ""}`);
+}
+export function cutSelected() {
+  copySelected();
+  deleteSelected();
+}
+export function pasteObjs(inPlace = false) {
+  const s = getState();
+  if (!s.clipObjs.length) return;
+  const off = inPlace ? 0 : 14;
+  const objs = s.clipObjs.map((o) => {
+    const c = freshObj(o);
+    c.x += off;
+    c.y += off;
+    return c;
+  });
+  addObjects(objs, "Paste");
+}
+export function duplicateSelected() {
+  const objs = selectedObjs().map((o) => {
+    const c = freshObj(o);
+    c.x += 14;
+    c.y += 14;
+    return c;
+  });
+  if (objs.length) addObjects(objs, "Duplicate");
+}
+
+export function nudge(dx: number, dy: number) {
+  updateSelected("Nudge", (o) => {
+    o.x += dx;
+    o.y += dy;
+  });
+}
+
+export function arrange(dir: "front" | "back" | "forward" | "backward") {
+  const s = getState();
+  const ids = new Set(s.selIds);
+  if (!ids.size) return;
+  mutateLayers("Arrange", (layers) => {
+    for (const l of layers) {
+      const res = resolveLayer(l, s.frame);
+      if (!res || !res.objs.some((o) => ids.has(o.id))) continue;
+      const kf = editableKeyframe(l, s.frame);
+      const sel = kf.objs.filter((o) => ids.has(o.id));
+      const rest = kf.objs.filter((o) => !ids.has(o.id));
+      if (dir === "front") kf.objs = [...rest, ...sel];
+      else if (dir === "back") kf.objs = [...sel, ...rest];
+      else if (dir === "forward") {
+        const a = kf.objs;
+        for (let i = a.length - 2; i >= 0; i--) if (ids.has(a[i].id) && !ids.has(a[i + 1].id)) [a[i], a[i + 1]] = [a[i + 1], a[i]];
+      } else {
+        const a = kf.objs;
+        for (let i = 1; i < a.length; i++) if (ids.has(a[i].id) && !ids.has(a[i - 1].id)) [a[i], a[i - 1]] = [a[i - 1], a[i]];
+      }
+    }
+  });
+}
+
+export function alignObjs(mode: "left" | "hcenter" | "right" | "top" | "vcenter" | "bottom", toStage: boolean) {
+  const s = getState();
+  const objs = selectedObjs(s);
+  if (!objs.length) return;
+  const ref = toStage || objs.length === 1 ? (toStage ? stageRect() : boundsOfObjs(objs, s.doc)!) : boundsOfObjs(objs, s.doc)!;
+  const d: Record<string, [number, number]> = {};
+  for (const o of objs) {
+    const b = worldAABB(o, s.doc);
+    let dx = 0;
+    let dy = 0;
+    if (mode === "left") dx = ref.x - b.x;
+    if (mode === "right") dx = ref.x + ref.w - (b.x + b.w);
+    if (mode === "hcenter") dx = ref.x + ref.w / 2 - (b.x + b.w / 2);
+    if (mode === "top") dy = ref.y - b.y;
+    if (mode === "bottom") dy = ref.y + ref.h - (b.y + b.h);
+    if (mode === "vcenter") dy = ref.y + ref.h / 2 - (b.y + b.h / 2);
+    d[o.id] = [dx, dy];
+  }
+  updateSelected("Align", (o) => {
+    o.x += d[o.id]?.[0] ?? 0;
+    o.y += d[o.id]?.[1] ?? 0;
+  });
+}
+export function distribute(axis: "h" | "v") {
+  const s = getState();
+  const objs = selectedObjs(s);
+  if (objs.length < 3) return toast("Select 3 or more objects to distribute");
+  const items = objs.map((o) => {
+    const b = worldAABB(o, s.doc);
+    return { id: o.id, c: axis === "h" ? b.x + b.w / 2 : b.y + b.h / 2 };
+  }).sort((a, b) => a.c - b.c);
+  const first = items[0].c;
+  const last = items[items.length - 1].c;
+  const d: Record<string, number> = {};
+  items.forEach((it, i) => (d[it.id] = first + ((last - first) * i) / (items.length - 1) - it.c));
+  updateSelected("Distribute", (o) => {
+    if (axis === "h") o.x += d[o.id] ?? 0;
+    else o.y += d[o.id] ?? 0;
+  });
+}
+export function flip(axis: "h" | "v") {
+  updateSelected("Flip", (o) => {
+    if (axis === "h") o.sx = -o.sx;
+    else o.sy = -o.sy;
+  });
+}
+
+// style application
+export function applyFill(fill: Fill) {
+  set({ fill });
+  updateSelected("Fill", (o) => {
+    if (o.kind === "text") {
+      if (typeof fill === "string") o.color = fill;
+    } else if (isShape(o)) o.fill = fill;
+  });
+}
+export function applyStroke(stroke: string | null) {
+  set({ stroke });
+  updateSelected("Stroke", (o) => {
+    if (isShape(o)) o.stroke = stroke;
+  });
+}
+export function applyStrokeWidth(sw: number) {
+  set({ sw });
+  updateSelected("Stroke width", (o) => {
+    if (isShape(o)) o.sw = sw;
+  });
+}
+
+// ------------------------------------------------------------------ break apart
+export function breakApart() {
+  const s = getState();
+  const placed = selectedPlaced(s);
+  if (!placed.length) return;
+  const ids = new Set(s.selIds);
+  const newSel: string[] = [];
+  mutateLayers("Break Apart", (layers, d) => {
+    for (const l of layers) {
+      const res = resolveLayer(l, s.frame);
+      if (!res || !res.objs.some((o) => ids.has(o.id))) continue;
+      const kf = editableKeyframe(l, s.frame);
+      const out: Obj[] = [];
+      for (const o of kf.objs) {
+        if (!ids.has(o.id)) {
+          out.push(o);
+          continue;
+        }
+        if (isShape(o)) {
+          if (o.kind === "path") {
+            out.push(o);
+            continue;
+          }
+          const { nodes, closed } = shapeToNodes(o);
+          const p = mkPath(o.x, o.y, clone(nodes), closed, { fill: o.fill, stroke: o.stroke, sw: o.sw, sx: o.sx, sy: o.sy, rot: o.rot, skx: o.skx, alpha: o.alpha });
+          newSel.push(p.id);
+          out.push(p);
+        } else if (o.kind === "text") {
+          if (o.text.includes("\n") || o.text.trim().length < 2) {
+            out.push(o);
+            continue;
+          }
+          const m = measureText(o);
+          const M = objMatrix(o);
+          let acc = -m.w / 2;
+          for (const ch of o.text) {
+            const cw = measureText({ ...o, text: ch }).w;
+            if (ch.trim()) {
+              const [wx, wy] = apply(M, acc + cw / 2, 0);
+              const t = { ...clone(o), id: uid(), text: ch, x: wx, y: wy, align: "center" as const };
+              out.push(t);
+              newSel.push(t.id);
+            }
+            acc += cw;
+          }
+        } else if (o.kind === "symbol") {
+          const sym = d.symbols[o.symbolId];
+          if (!sym) {
+            out.push(o);
+            continue;
+          }
+          const M = objMatrix(o);
+          for (const sl of [...sym.layers].reverse()) {
+            if (sl.type === "guide" || sl.type === "audio") continue;
+            const r = resolveLayer(sl, 0);
+            if (!r) continue;
+            for (const c of r.objs) {
+              const nc = clone(c);
+              nc.id = uid();
+              Object.assign(nc, decompose(mul(M, objMatrix(c))));
+              nc.alpha = c.alpha * o.alpha;
+              out.push(nc);
+              newSel.push(nc.id);
+            }
+          }
+        } else out.push(o);
+      }
+      kf.objs = out;
+    }
+  });
+  set({ selIds: newSel });
+}
+
+// ------------------------------------------------------------------ symbols
+export function convertToSymbol(name: string, type: SymbolType, reg: [number, number]) {
+  const s = getState();
+  const objs = selectedObjs(s);
+  if (!objs.length) return toast("Select something to convert first");
+  const B = boundsOfObjs(objs, s.doc)!;
+  const rx = B.x + B.w * reg[0];
+  const ry = B.y + B.h * reg[1];
+  const children = objs.map((o) => {
+    const c = clone(o);
+    c.x -= rx;
+    c.y -= ry;
+    return c;
+  });
+  const sym = mkSymbol(name, type);
+  sym.layers[0].keys[0].objs = children;
+  const inst = mkSymbolInstance(rx, ry, sym.id);
+  const ids = new Set(s.selIds);
+  const targetLayer = resolvedAll(s).find((p) => ids.has(p.obj.id))?.layer.id ?? s.activeLayerId;
+  mutateLayers("Convert to Symbol", (layers, d) => {
+    d.symbols[sym.id] = sym;
+    for (const l of layers) {
+      const res = resolveLayer(l, s.frame);
+      if (!res || !res.objs.some((o) => ids.has(o.id))) continue;
+      const kf = editableKeyframe(l, s.frame);
+      kf.objs = kf.objs.filter((o) => !ids.has(o.id));
+    }
+    const L = layers.find((l) => l.id === targetLayer) ?? layers[0];
+    editableKeyframe(L, s.frame).objs.push(inst);
+  });
+  set({ selIds: [inst.id], libSel: sym.id, modal: null });
+  toast(`Created symbol "${name}"`);
+}
+
+export function enterSymbol(id: string) {
+  const s = getState();
+  const sym = s.doc.symbols[id];
+  if (!sym) return;
+  set({
+    editStack: [...s.editStack, id],
+    editFrames: [...s.editFrames, s.frame],
+    frame: 0,
+    selIds: [],
+    selFrames: null,
+    activeLayerId: sym.layers[0].id,
+    playing: false,
+    fitTick: s.fitTick + 1,
+  });
+}
+export function exitTo(level: number) {
+  const s = getState();
+  if (level >= s.editStack.length) return;
+  const stack = s.editStack.slice(0, level);
+  const frame = s.editFrames[level] ?? 0;
+  const layers = stack.length ? s.doc.symbols[stack[stack.length - 1]]?.layers : s.doc.layers;
+  set({
+    editStack: stack,
+    editFrames: s.editFrames.slice(0, level),
+    frame,
+    selIds: [],
+    selFrames: null,
+    activeLayerId: layers?.[0]?.id ?? "",
+    playing: false,
+    fitTick: s.fitTick + 1,
+  });
+}
+export function newSymbol(name: string, type: SymbolType) {
+  const sym = mkSymbol(name, type);
+  mutate("New Symbol", (d) => {
+    d.symbols[sym.id] = sym;
+  });
+  set({ libSel: sym.id, modal: null });
+  enterSymbol(sym.id);
+}
+export function addInstance(symbolId: string, x?: number, y?: number) {
+  const sr = stageRect();
+  const inst = mkSymbolInstance(x ?? sr.x + sr.w / 2, y ?? sr.y + sr.h / 2, symbolId);
+  addObjects([inst], "Add Instance");
+}
+function removeSymbolRefs(layers: Layer[], id: string) {
+  for (const l of layers) for (const k of l.keys) k.objs = k.objs.filter((o) => !(o.kind === "symbol" && o.symbolId === id));
+}
+export function symbolUsage(id: string): number {
+  const d = getState().doc;
+  let n = 0;
+  const scan = (layers: Layer[]) => {
+    for (const l of layers) for (const k of l.keys) for (const o of k.objs) if (o.kind === "symbol" && o.symbolId === id) n++;
+  };
+  scan(d.layers);
+  for (const sid of Object.keys(d.symbols)) if (sid !== id) scan(d.symbols[sid].layers);
+  return n;
+}
+export function deleteSymbol(id: string) {
+  const s = getState();
+  if (s.editStack.includes(id)) exitTo(0);
+  mutate("Delete Symbol", (d) => {
+    delete d.symbols[id];
+    removeSymbolRefs(d.layers, id);
+    for (const k of Object.keys(d.symbols)) removeSymbolRefs(d.symbols[k].layers, id);
+  });
+  set({ libSel: null, selIds: [] });
+}
+export function renameSymbol(id: string, name: string) {
+  if (!name.trim()) return;
+  mutate("Rename Symbol", (d) => {
+    if (d.symbols[id]) d.symbols[id].name = name.trim();
+  });
+}
+export function setSymbolType(id: string, type: SymbolType) {
+  mutate("Symbol Type", (d) => {
+    if (d.symbols[id]) d.symbols[id].type = type;
+  });
+}
+function freshLayer(l: Layer): Layer {
+  const c = clone(l);
+  c.id = uid("l");
+  const map: Record<string, string> = {};
+  for (const k of c.keys) {
+    k.id = uid("k");
+    for (const o of k.objs) {
+      map[o.id] ??= uid();
+      o.id = map[o.id];
+    }
+  }
+  c.clips.forEach((cl) => (cl.id = uid("c")));
+  return c;
+}
+export function duplicateSymbol(id: string) {
+  const src = getState().doc.symbols[id];
+  if (!src) return;
+  const copy = mkSymbol(src.name + " copy", src.type, src.layers.map(freshLayer));
+  mutate("Duplicate Symbol", (d) => {
+    d.symbols[copy.id] = copy;
+  });
+  set({ libSel: copy.id });
+}
+/** Swap the symbol of selected instances. */
+export function swapSymbol(newId: string) {
+  updateSelected("Swap Symbol", (o) => {
+    if (o.kind === "symbol") o.symbolId = newId;
+  });
+}
+
+// ------------------------------------------------------------------ layers
+export function setActiveLayer(id: string) {
+  set({ activeLayerId: id });
+}
+export function addLayer(type: LayerType = "normal") {
+  const s = getState();
+  let newId = "";
+  mutateLayers("New Layer", (layers) => {
+    const len = timelineLength(layers);
+    let n = layers.length + 1;
+    while (layers.some((l) => l.name === (type === "audio" ? `Audio ${n}` : `Layer ${n}`))) n++;
+    const l = mkLayer(type === "audio" ? `Audio ${n}` : `Layer ${n}`, type, len, layers.length);
+    newId = l.id;
+    const idx = layers.findIndex((x) => x.id === s.activeLayerId);
+    layers.splice(idx < 0 ? 0 : idx, 0, l);
+  });
+  set({ activeLayerId: newId });
+}
+export function deleteLayer(id?: string) {
+  const s = getState();
+  const target = id ?? s.activeLayerId;
+  const layers = curLayers(s);
+  if (layers.length <= 1) return toast("A timeline needs at least one layer");
+  const idx = layers.findIndex((l) => l.id === target);
+  mutateLayers("Delete Layer", (ls) => {
+    ls.splice(idx, 1);
+  });
+  const rest = curLayers(getState());
+  set({ activeLayerId: rest[Math.min(idx, rest.length - 1)].id, selIds: [] });
+}
+export function duplicateLayer(id?: string) {
+  const s = getState();
+  const target = id ?? s.activeLayerId;
+  let nid = "";
+  mutateLayers("Duplicate Layer", (ls) => {
+    const i = ls.findIndex((l) => l.id === target);
+    if (i < 0) return;
+    const c = freshLayer(ls[i]);
+    c.name += " copy";
+    nid = c.id;
+    ls.splice(i, 0, c);
+  });
+  if (nid) set({ activeLayerId: nid });
+}
+export function updateLayer(id: string, patch: Partial<Layer>, label = "Layer") {
+  mutateLayers(label, (ls) => {
+    const l = ls.find((x) => x.id === id);
+    if (l) Object.assign(l, patch);
+  });
+}
+export function moveLayer(id: string, toIndex: number) {
+  mutateLayers("Reorder Layers", (ls) => {
+    const i = ls.findIndex((l) => l.id === id);
+    if (i < 0) return;
+    const [l] = ls.splice(i, 1);
+    ls.splice(Math.max(0, Math.min(ls.length, toIndex)), 0, l);
+  });
+}
+
+// ------------------------------------------------------------------ frames
+function targets() {
+  const s = getState();
+  if (s.selFrames) return s.selFrames;
+  const idx = Math.max(0, curLayers(s).findIndex((l) => l.id === s.activeLayerId));
+  return { l0: idx, l1: idx, f0: s.frame, f1: s.frame };
+}
+function eachRow(layers: Layer[], fn: (l: Layer, t: ReturnType<typeof targets>) => void) {
+  const t = targets();
+  for (let i = t.l0; i <= t.l1; i++) {
+    const l = layers[i];
+    if (l && l.type !== "audio") fn(l, t);
+  }
+}
+export function insertFrame() {
+  mutateLayers("Insert Frame", (ls) => eachRow(ls, (l, t) => insertFrames(l, t.f0, t.f1 - t.f0 + 1)));
+}
+export function removeFrame() {
+  mutateLayers("Remove Frames", (ls) => eachRow(ls, (l, t) => removeFrames(l, t.f0, t.f1 - t.f0 + 1)));
+  set({ selFrames: null });
+}
+export function insertKey(blank: boolean) {
+  mutateLayers(blank ? "Insert Blank Keyframe" : "Insert Keyframe", (ls) =>
+    eachRow(ls, (l, t) => {
+      for (let f = t.f0; f <= t.f1; f++) insertKeyframe(l, f, blank);
+    }),
+  );
+}
+export function clearKey() {
+  mutateLayers("Clear Keyframe", (ls) =>
+    eachRow(ls, (l, t) => {
+      for (let f = t.f0; f <= t.f1; f++) clearKeyframe(l, f);
+    }),
+  );
+}
+export function addTween(kind: "motion" | "shape") {
+  let ok = true;
+  mutateLayers(kind === "motion" ? "Create Motion Tween" : "Create Shape Tween", (ls) =>
+    eachRow(ls, (l, t) => {
+      const k = keyAt(l, t.f0);
+      if (!k || !k.objs.length) {
+        ok = false;
+        return;
+      }
+      createTween(l, t.f0, mkTween(kind));
+    }),
+  );
+  if (!ok) toast("Tweens need a keyframe that contains artwork");
+}
+export function removeTween() {
+  mutateLayers("Remove Tween", (ls) =>
+    eachRow(ls, (l, t) => {
+      for (const k of l.keys) if (k.start + k.len > t.f0 && k.start <= t.f1) k.tween = null;
+    }),
+  );
+}
+export function currentKeyframe(): { layer: Layer; kf: Keyframe } | null {
+  const s = getState();
+  const l = activeLayer(s);
+  if (!l) return null;
+  const kf = keyAt(l, s.frame);
+  return kf ? { layer: l, kf } : null;
+}
+export function updateTween(patch: Partial<Tween>, label = "Tween") {
+  const cur = currentKeyframe();
+  if (!cur) return;
+  mutateLayers(label, (ls) => {
+    const l = ls.find((x) => x.id === cur.layer.id)!;
+    const k = l.keys.find((x) => x.id === cur.kf.id);
+    if (k?.tween) Object.assign(k.tween, patch);
+  });
+}
+export function setKeyProps(patch: Partial<Pick<Keyframe, "label" | "action">>) {
+  const cur = currentKeyframe();
+  if (!cur) return;
+  mutateLayers("Frame Properties", (ls) => {
+    const k = ls.find((x) => x.id === cur.layer.id)?.keys.find((x) => x.id === cur.kf.id);
+    if (k) Object.assign(k, patch);
+  });
+}
+export function addMotionPath() {
+  const cur = currentKeyframe();
+  if (!cur || !cur.kf.tween) return;
+  const nk = nextAdjacent(cur.layer, cur.kf);
+  const a = cur.kf.objs[0];
+  const b = nk?.objs.find((o) => o.id === a?.id) ?? nk?.objs[0];
+  if (!a || !b) return toast("Needs an end keyframe with the same object");
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  const nodes: PathNode[] = [
+    { x: a.x, y: a.y, ix: 0, iy: 0, ox: dx / 3, oy: dy / 3 - dist * 0.25 },
+    { x: b.x, y: b.y, ix: -dx / 3, iy: -dy / 3 - dist * 0.25, ox: 0, oy: 0 },
+  ];
+  updateTween({ path: nodes }, "Add Motion Path");
+}
+export function setTweenPath(nodes: PathNode[] | null) {
+  updateTween({ path: nodes }, "Edit Motion Path");
+}
+
+export function copyFrames(cut = false) {
+  const s = getState();
+  const t = targets();
+  const layers = curLayers(s);
+  const rows: Keyframe[][] = [];
+  for (let i = t.l0; i <= t.l1; i++) {
+    const l = layers[i];
+    const row: Keyframe[] = [];
+    if (l && l.type !== "audio") {
+      for (const k of l.keys) {
+        const a = Math.max(k.start, t.f0);
+        const b = Math.min(k.start + k.len, t.f1 + 1);
+        if (b > a) row.push({ ...clone(k), start: a - t.f0, len: b - a });
+      }
+    }
+    rows.push(row);
+  }
+  set({ clipFrames: { rows, span: t.f1 - t.f0 + 1 } });
+  toast("Frames copied");
+  if (cut) removeFrame();
+}
+export function pasteFrames() {
+  const s = getState();
+  const c = s.clipFrames;
+  if (!c) return;
+  const layers = curLayers(s);
+  const base = Math.max(0, layers.findIndex((l) => l.id === s.activeLayerId));
+  mutateLayers("Paste Frames", (ls) => {
+    c.rows.forEach((row, i) => {
+      const l = ls[base + i];
+      if (!l || l.type === "audio") return;
+      cutRange(l, s.frame, s.frame + c.span);
+      for (const k of row) {
+        const nk = clone(k);
+        nk.id = uid("k");
+        nk.start += s.frame;
+        l.keys.push(nk);
+      }
+      sortKeys(l);
+    });
+  });
+}
+export function selectFrames(sel: { l0: number; l1: number; f0: number; f1: number } | null) {
+  set({ selFrames: sel });
+}
+
+// ------------------------------------------------------------------ playback & navigation
+export function setFrame(f: number) {
+  const s = getState();
+  set({ frame: Math.max(0, Math.round(f)), editingText: null, selIds: s.selIds });
+}
+export function stepFrame(d: number) {
+  const s = getState();
+  setFrame(Math.max(0, s.frame + d));
+}
+export function gotoEnd() {
+  setFrame(Math.max(0, getState().doc ? timelineLength(curLayers()) - 1 : 0));
+}
+
+// ------------------------------------------------------------------ document
+export function setDocProps(patch: Partial<Pick<Doc, "name" | "w" | "h" | "fps" | "bg" | "target">>) {
+  mutate("Document Settings", (d) => Object.assign(d, patch));
+}
+export function addGuide(axis: "h" | "v", pos: number): string {
+  const id = uid("g");
+  mutate("Add Guide", (d) => {
+    d.guides.push({ id, axis, pos });
+  });
+  return id;
+}
+export function moveGuide(id: string, pos: number) {
+  mutate("Move Guide", (d) => {
+    const g = d.guides.find((x) => x.id === id);
+    if (g) g.pos = pos;
+  });
+}
+export function removeGuide(id: string) {
+  mutate("Remove Guide", (d) => {
+    d.guides = d.guides.filter((g) => g.id !== id);
+  });
+}
+export function clearGuides() {
+  mutate("Clear Guides", (d) => {
+    d.guides = [];
+  });
+}
+export function addSwatch(c: string) {
+  mutate("Add Swatch", (d) => {
+    if (!d.swatches.includes(c)) d.swatches.push(c);
+  });
+}
+export function removeSwatch(c: string) {
+  mutate("Remove Swatch", (d) => {
+    d.swatches = d.swatches.filter((x) => x !== c);
+  });
+}
+
+// ------------------------------------------------------------------ view
+export function setZoom(z: number, cx = stageSize.w / 2, cy = stageSize.h / 2) {
+  const v = getState().view;
+  const nz = Math.max(0.05, Math.min(32, z));
+  set({ view: { zoom: nz, ox: cx - ((cx - v.ox) * nz) / v.zoom, oy: cy - ((cy - v.oy) * nz) / v.zoom } });
+}
+export function zoomBy(f: number) {
+  setZoom(getState().view.zoom * f);
+}
+export function fitView() {
+  set((s) => ({ fitTick: s.fitTick + 1 }));
+}
+
+// ------------------------------------------------------------------ media import
+function readFile(f: File): Promise<string> {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result as string);
+    r.onerror = () => rej(r.error);
+    r.readAsDataURL(f);
+  });
+}
+
+export async function importImage(file: File, toStage = true) {
+  if (!/^image\/(png|jpe?g|webp|gif|svg\+xml)$/.test(file.type)) return toast(`Unsupported image type: ${file.type || file.name}`);
+  const data = await readFile(file);
+  const id = uid("m");
+  const img = await registerImage(id, file.name, data);
+  if (!img.naturalWidth) return toast("Could not decode that image");
+  mutate("Import Image", (d) => {
+    d.media[id] = { id, name: file.name, type: "image", w: img.naturalWidth, h: img.naturalHeight };
+  });
+  if (toStage) addBitmap(id);
+  else toast(`Imported ${file.name} to library`);
+}
+export function addBitmap(id: string) {
+  const s = getState();
+  const m = s.doc.media[id];
+  if (!m || !m.w || !m.h) return;
+  const sr = stageRect();
+  const k = Math.min(1, (sr.w * 0.8) / m.w, (sr.h * 0.8) / m.h);
+  addObjects([mkBitmap(sr.x + sr.w / 2, sr.y + sr.h / 2, id, m.w * k, m.h * k)], "Place Image");
+}
+export async function importAudio(file: File, toTimeline = true) {
+  if (!file.type.startsWith("audio/")) return toast(`Unsupported audio type: ${file.type || file.name}`);
+  const data = await readFile(file);
+  const id = uid("m");
+  const entry = await registerSound(id, file.name, data);
+  if (!entry.buffer) return toast("This browser could not decode that audio file");
+  mutate("Import Audio", (d) => {
+    d.media[id] = { id, name: file.name, type: "audio", duration: entry.duration };
+  });
+  if (toTimeline) addAudioToTimeline(id);
+  else toast(`Imported ${file.name} to library`);
+}
+export function addAudioToTimeline(soundId: string) {
+  const s = getState();
+  let newId = "";
+  mutateLayers("Add Sound", (layers, d) => {
+    const name = d.media[soundId]?.name ?? "Audio";
+    const l = mkLayer(name.replace(/\.[^.]+$/, ""), "audio", 1, layers.length);
+    const clip: AudioClip = { id: uid("c"), soundId, start: s.frame, sync: "stream", loop: false, volume: 1 };
+    l.clips.push(clip);
+    newId = l.id;
+    layers.unshift(l);
+  });
+  set({ activeLayerId: newId });
+  const fps = s.doc.fps;
+  const sd = getSound(soundId);
+  if (sd) toast(`Sound added: ${(sd.duration).toFixed(1)}s ≈ ${Math.round(sd.duration * fps)} frames`);
+}
+export function updateClip(layerId: string, clipId: string, patch: Partial<AudioClip>) {
+  mutateLayers("Sound", (ls) => {
+    const c = ls.find((l) => l.id === layerId)?.clips.find((x) => x.id === clipId);
+    if (c) Object.assign(c, patch);
+  });
+}
+export function removeClip(layerId: string, clipId: string) {
+  mutateLayers("Remove Sound", (ls) => {
+    const l = ls.find((x) => x.id === layerId);
+    if (l) l.clips = l.clips.filter((c) => c.id !== clipId);
+  });
+}
+export function clipEndFrame(c: AudioClip, fps: number): number {
+  const d = getSound(c.soundId)?.duration ?? 0;
+  return c.start + Math.max(1, Math.ceil(d * fps));
+}
+
+// text helpers
+export function createText(x: number, y: number): string {
+  const s = getState();
+  const t = mkText(x, y, "Text", { color: typeof s.fill === "string" ? s.fill : "#ffffff", size: 40 });
+  // text origin is the centre; shift so the click point is the top-left corner
+  const m = measureText(t);
+  t.x += m.w / 2;
+  t.y += m.h / 2;
+  addObjects([t], "Text");
+  return t.id;
+}
+
+export function localBoundsOf(o: Obj) {
+  return localBounds(o, getState().doc);
+}
+
+
+export function mediaUsage(id: string): number {
+  const d = getState().doc;
+  let n = 0;
+  const scan = (layers: Layer[]) => {
+    for (const l of layers) {
+      for (const k of l.keys) for (const o of k.objs) if (o.kind === "bitmap" && o.assetId === id) n++;
+      for (const c of l.clips) if (c.soundId === id) n++;
+    }
+  };
+  scan(d.layers);
+  Object.values(d.symbols).forEach((s) => scan(s.layers));
+  return n;
+}
+export function deleteMedia(id: string) {
+  mutate("Delete Media", (d) => {
+    delete d.media[id];
+    const strip = (layers: Layer[]) => {
+      for (const l of layers) {
+        for (const k of l.keys) k.objs = k.objs.filter((o) => !(o.kind === "bitmap" && o.assetId === id));
+        l.clips = l.clips.filter((c) => c.soundId !== id);
+      }
+    };
+    strip(d.layers);
+    Object.values(d.symbols).forEach((s) => strip(s.layers));
+  });
+  set({ libSel: null, selIds: [] });
+}
+export function renameMedia(id: string, name: string) {
+  if (!name.trim()) return;
+  mutate("Rename Media", (d) => {
+    if (d.media[id]) d.media[id].name = name.trim();
+  });
+}

@@ -1,0 +1,206 @@
+import * as A from "./actions";
+import { curLength, getState, set, toast, WORKSPACES, type ToolId } from "./store";
+import { loadDocument } from "./store";
+import { parseProject, saveProjectFile } from "./io/project";
+
+export interface Cmd {
+  id: string;
+  label: string;
+  cat: string;
+  key?: string;
+  alt?: string[];
+  run: () => void;
+}
+
+export function pickFile(accept: string, cb: (f: File) => void, multiple = false) {
+  const inp = document.createElement("input");
+  inp.type = "file";
+  inp.accept = accept;
+  inp.multiple = multiple;
+  inp.onchange = () => Array.from(inp.files ?? []).forEach(cb);
+  inp.click();
+}
+
+export async function openFileObject(f: File) {
+  try {
+    const doc = await parseProject(await f.text());
+    loadDocument(doc);
+    toast(`Opened ${doc.name}`);
+  } catch (e) {
+    toast((e as Error).message);
+  }
+}
+
+export function saveDoc() {
+  const s = getState();
+  saveProjectFile(s.doc);
+  set({ savedDoc: s.doc });
+  toast("Project saved");
+}
+
+export function importFile(f: File) {
+  if (f.type.startsWith("audio/")) void A.importAudio(f, true);
+  else if (f.name.endsWith(".anistudio")) void openFileObject(f);
+  else void A.importImage(f, true);
+}
+
+const tool = (id: ToolId, label: string, key: string): Cmd => ({ id: "tool." + id, label, cat: "Tools", key, run: () => A.setTool(id) });
+const toggleShow = (k: keyof ReturnType<typeof getState>["show"]) => () => set((s) => ({ show: { ...s.show, [k]: !s.show[k] } }));
+const togglePanel = (k: "showTimeline" | "showRight" | "showTools" | "showPanel2") => () => set((s) => ({ ws: { ...s.ws, [k]: !s.ws[k] } }));
+
+export const togglePlay = () => {
+  const s = getState();
+  if (!s.playing && s.frame >= curLength(s) - 1 && !s.loop) A.setFrame(0);
+  set({ playing: !s.playing });
+};
+
+export const COMMANDS: Cmd[] = [
+  // File
+  { id: "file.start", label: "New / Start Screen…", cat: "File", key: "Ctrl+N", run: () => set({ screen: "start", playing: false }) },
+  { id: "file.open", label: "Open…", cat: "File", key: "Ctrl+O", run: () => pickFile(".anistudio,application/json", (f) => void openFileObject(f)) },
+  { id: "file.save", label: "Save", cat: "File", key: "Ctrl+S", run: saveDoc },
+  { id: "file.export", label: "Export…", cat: "File", key: "Ctrl+Shift+E", run: () => set({ modal: "export" }) },
+  { id: "file.import", label: "Import to Stage…", cat: "File", key: "Ctrl+R", run: () => pickFile("image/*,audio/*", importFile, true) },
+  { id: "file.importLib", label: "Import to Library…", cat: "File", run: () => pickFile("image/*,audio/*", (f) => (f.type.startsWith("audio/") ? void A.importAudio(f, false) : void A.importImage(f, false)), true) },
+  { id: "file.docSettings", label: "Document Settings…", cat: "File", key: "Ctrl+J", run: () => set({ modal: "docSettings" }) },
+  // Edit
+  { id: "edit.undo", label: "Undo", cat: "Edit", key: "Ctrl+Z", run: A.undo },
+  { id: "edit.redo", label: "Redo", cat: "Edit", key: "Ctrl+Y", alt: ["Ctrl+Shift+Z"], run: A.redo },
+  { id: "edit.cut", label: "Cut", cat: "Edit", key: "Ctrl+X", run: A.cutSelected },
+  { id: "edit.copy", label: "Copy", cat: "Edit", key: "Ctrl+C", run: A.copySelected },
+  { id: "edit.paste", label: "Paste", cat: "Edit", key: "Ctrl+V", run: () => A.pasteObjs(false) },
+  { id: "edit.pasteInPlace", label: "Paste in Place", cat: "Edit", key: "Ctrl+Shift+V", run: () => A.pasteObjs(true) },
+  { id: "edit.duplicate", label: "Duplicate", cat: "Edit", key: "Ctrl+D", run: A.duplicateSelected },
+  { id: "edit.delete", label: "Delete", cat: "Edit", key: "Delete", alt: ["Backspace"], run: A.deleteSelected },
+  { id: "edit.selectAll", label: "Select All", cat: "Edit", key: "Ctrl+A", run: A.selectAll },
+  { id: "edit.deselect", label: "Deselect All", cat: "Edit", key: "Ctrl+Shift+A", run: A.deselect },
+  { id: "edit.shortcuts", label: "Keyboard Shortcuts…", cat: "Edit", key: "Ctrl+Alt+K", run: () => set({ modal: "shortcuts" }) },
+  { id: "nudge.left", label: "Nudge Left", cat: "Edit", key: "ArrowLeft", run: () => A.nudge(-1, 0) },
+  { id: "nudge.right", label: "Nudge Right", cat: "Edit", key: "ArrowRight", run: () => A.nudge(1, 0) },
+  { id: "nudge.up", label: "Nudge Up", cat: "Edit", key: "ArrowUp", run: () => A.nudge(0, -1) },
+  { id: "nudge.down", label: "Nudge Down", cat: "Edit", key: "ArrowDown", run: () => A.nudge(0, 1) },
+  { id: "nudge.left10", label: "Nudge Left ×10", cat: "Edit", key: "Shift+ArrowLeft", run: () => A.nudge(-10, 0) },
+  { id: "nudge.right10", label: "Nudge Right ×10", cat: "Edit", key: "Shift+ArrowRight", run: () => A.nudge(10, 0) },
+  { id: "nudge.up10", label: "Nudge Up ×10", cat: "Edit", key: "Shift+ArrowUp", run: () => A.nudge(0, -10) },
+  { id: "nudge.down10", label: "Nudge Down ×10", cat: "Edit", key: "Shift+ArrowDown", run: () => A.nudge(0, 10) },
+  // Modify
+  { id: "mod.convert", label: "Convert to Symbol…", cat: "Modify", key: "F8", run: () => (getState().selIds.length ? set({ modal: "convert" }) : toast("Select something to convert first")) },
+  { id: "mod.breakApart", label: "Break Apart", cat: "Modify", key: "Ctrl+B", run: A.breakApart },
+  { id: "mod.front", label: "Bring to Front", cat: "Modify", key: "Ctrl+Shift+ArrowUp", run: () => A.arrange("front") },
+  { id: "mod.forward", label: "Bring Forward", cat: "Modify", key: "Ctrl+ArrowUp", run: () => A.arrange("forward") },
+  { id: "mod.backward", label: "Send Backward", cat: "Modify", key: "Ctrl+ArrowDown", run: () => A.arrange("backward") },
+  { id: "mod.back", label: "Send to Back", cat: "Modify", key: "Ctrl+Shift+ArrowDown", run: () => A.arrange("back") },
+  { id: "mod.flipH", label: "Flip Horizontal", cat: "Modify", run: () => A.flip("h") },
+  { id: "mod.flipV", label: "Flip Vertical", cat: "Modify", run: () => A.flip("v") },
+  // Insert / timeline
+  { id: "ins.newSymbol", label: "New Symbol…", cat: "Insert", key: "Ctrl+F8", run: () => set({ modal: "newSymbol" }) },
+  { id: "ins.layer", label: "New Layer", cat: "Timeline", key: "Ctrl+Shift+N", run: () => A.addLayer("normal") },
+  { id: "ins.audioLayer", label: "New Audio Layer", cat: "Timeline", run: () => A.addLayer("audio") },
+  { id: "tl.frame", label: "Insert Frame", cat: "Timeline", key: "F5", run: A.insertFrame },
+  { id: "tl.removeFrame", label: "Remove Frames", cat: "Timeline", key: "Shift+F5", run: A.removeFrame },
+  { id: "tl.key", label: "Insert Keyframe", cat: "Timeline", key: "F6", run: () => A.insertKey(false) },
+  { id: "tl.blank", label: "Insert Blank Keyframe", cat: "Timeline", key: "F7", run: () => A.insertKey(true) },
+  { id: "tl.clearKey", label: "Clear Keyframe", cat: "Timeline", key: "Shift+F6", run: A.clearKey },
+  { id: "tl.motion", label: "Create Motion Tween", cat: "Timeline", run: () => A.addTween("motion") },
+  { id: "tl.shape", label: "Create Shape Tween", cat: "Timeline", run: () => A.addTween("shape") },
+  { id: "tl.removeTween", label: "Remove Tween", cat: "Timeline", run: A.removeTween },
+  { id: "tl.copyFrames", label: "Copy Frames", cat: "Timeline", key: "Ctrl+Alt+C", run: () => A.copyFrames(false) },
+  { id: "tl.cutFrames", label: "Cut Frames", cat: "Timeline", key: "Ctrl+Alt+X", run: () => A.copyFrames(true) },
+  { id: "tl.pasteFrames", label: "Paste Frames", cat: "Timeline", key: "Ctrl+Alt+V", run: A.pasteFrames },
+  { id: "tl.onion", label: "Onion Skin", cat: "Timeline", key: "Alt+O", run: () => set((s) => ({ onion: { ...s.onion, on: !s.onion.on } })) },
+  { id: "tl.onionOutline", label: "Onion Skin Outlines", cat: "Timeline", run: () => set((s) => ({ onion: { ...s.onion, outline: !s.onion.outline } })) },
+  // Control
+  { id: "ctl.play", label: "Play / Pause", cat: "Control", key: "Enter", run: togglePlay },
+  { id: "ctl.prev", label: "Previous Frame", cat: "Control", key: ",", run: () => A.stepFrame(-1) },
+  { id: "ctl.next", label: "Next Frame", cat: "Control", key: ".", run: () => A.stepFrame(1) },
+  { id: "ctl.first", label: "Go to First Frame", cat: "Control", key: "Home", run: () => A.setFrame(0) },
+  { id: "ctl.last", label: "Go to Last Frame", cat: "Control", key: "End", run: A.gotoEnd },
+  { id: "ctl.loop", label: "Loop Playback", cat: "Control", run: () => set((s) => ({ loop: !s.loop })) },
+  { id: "ctl.mute", label: "Mute Audio", cat: "Control", run: () => set((s) => ({ mute: !s.mute })) },
+  { id: "ctl.test", label: "Test Movie", cat: "Control", key: "Ctrl+Enter", run: () => set({ modal: "testMovie", playing: false }) },
+  // View
+  { id: "view.zoomIn", label: "Zoom In", cat: "View", key: "Ctrl+=", alt: ["Ctrl++"], run: () => A.zoomBy(1.25) },
+  { id: "view.zoomOut", label: "Zoom Out", cat: "View", key: "Ctrl+-", run: () => A.zoomBy(0.8) },
+  { id: "view.fit", label: "Fit Stage in Window", cat: "View", key: "Ctrl+0", run: A.fitView },
+  { id: "view.100", label: "Zoom to 100%", cat: "View", key: "Ctrl+1", run: () => A.setZoom(1) },
+  { id: "view.rulers", label: "Rulers", cat: "View", key: "Ctrl+Shift+R", run: toggleShow("rulers") },
+  { id: "view.grid", label: "Show Grid", cat: "View", key: "Ctrl+'", run: toggleShow("grid") },
+  { id: "view.snapGrid", label: "Snap to Grid", cat: "View", key: "Ctrl+Shift+'", run: toggleShow("snapGrid") },
+  { id: "view.guides", label: "Show Guides", cat: "View", key: "Ctrl+;", run: toggleShow("guides") },
+  { id: "view.snapGuides", label: "Snap to Guides", cat: "View", run: toggleShow("snapGuides") },
+  { id: "view.snapObjects", label: "Snap to Objects", cat: "View", run: toggleShow("snapObjects") },
+  { id: "view.clearGuides", label: "Clear Guides", cat: "View", run: A.clearGuides },
+  // Window
+  { id: "win.timeline", label: "Timeline", cat: "Window", key: "Ctrl+Alt+T", run: togglePanel("showTimeline") },
+  { id: "win.right", label: "Side Panels", cat: "Window", run: togglePanel("showRight") },
+  { id: "win.tools", label: "Tools", cat: "Window", run: togglePanel("showTools") },
+  { id: "win.panel2", label: "Color / History Panel", cat: "Window", run: togglePanel("showPanel2") },
+  { id: "win.library", label: "Library", cat: "Window", key: "Ctrl+L", run: () => set((s) => ({ ws: { ...s.ws, showRight: true, tab1: "library" } })) },
+  { id: "win.properties", label: "Properties", cat: "Window", key: "Ctrl+F3", run: () => set((s) => ({ ws: { ...s.ws, showRight: true, tab1: "properties" } })) },
+  { id: "help.about", label: "About Animation Studio", cat: "Help", run: () => set({ modal: "about" }) },
+  // Tools
+  tool("select", "Selection Tool", "V"),
+  tool("subselect", "Subselection Tool", "A"),
+  tool("transform", "Free Transform Tool", "Q"),
+  tool("lasso", "Lasso Tool", "L"),
+  tool("pen", "Pen Tool", "P"),
+  tool("pencil", "Pencil Tool", "Y"),
+  tool("brush", "Brush Tool", "B"),
+  tool("line", "Line Tool", "N"),
+  tool("rect", "Rectangle Tool", "R"),
+  tool("oval", "Oval Tool", "O"),
+  tool("star", "PolyStar Tool", "G"),
+  tool("text", "Text Tool", "T"),
+  tool("bucket", "Paint Bucket Tool", "K"),
+  tool("ink", "Ink Bottle Tool", "S"),
+  tool("eyedropper", "Eyedropper Tool", "I"),
+  tool("eraser", "Eraser Tool", "E"),
+  tool("hand", "Hand Tool", "H"),
+  tool("zoom", "Zoom Tool", "Z"),
+];
+
+export const WORKSPACE_NAMES = Object.keys(WORKSPACES);
+export function applyWorkspace(name: string) {
+  set({ ws: { ...WORKSPACES[name] }, wsName: name });
+}
+
+const byId = new Map(COMMANDS.map((c) => [c.id, c]));
+export const getCmd = (id: string) => byId.get(id);
+
+export function comboFor(cmd: Cmd, overrides: Record<string, string>): string {
+  return cmd.id in overrides ? overrides[cmd.id] : cmd.key ?? "";
+}
+export function runCmd(id: string) {
+  byId.get(id)?.run();
+}
+
+export function eventCombo(e: KeyboardEvent): string {
+  const parts: string[] = [];
+  if (e.ctrlKey || e.metaKey) parts.push("Ctrl");
+  if (e.altKey) parts.push("Alt");
+  if (e.shiftKey) parts.push("Shift");
+  let k = e.key;
+  if (k === " ") k = "Space";
+  if (k.length === 1) k = k.toUpperCase();
+  if (["Control", "Shift", "Alt", "Meta"].includes(k)) return "";
+  parts.push(k);
+  return parts.join("+");
+}
+
+export function findCmd(combo: string, overrides: Record<string, string>): Cmd | undefined {
+  // Browsers report Shift+' as '"' etc.; also try a shift-less variant for symbol keys
+  const variants = [combo];
+  if (combo.endsWith('+"')) variants.push(combo.replace('"', "'"));
+  if (combo === "Ctrl+Shift++") variants.push("Ctrl++");
+  for (const c of COMMANDS) {
+    const main = comboFor(c, overrides);
+    if (main && variants.includes(main)) return c;
+    if (c.alt && !(c.id in overrides) && c.alt.some((a) => variants.includes(a))) return c;
+  }
+  return undefined;
+}
+
+export function shortcutLabel(id: string, overrides: Record<string, string>): string {
+  const c = byId.get(id);
+  return c ? comboFor(c, overrides) : "";
+}

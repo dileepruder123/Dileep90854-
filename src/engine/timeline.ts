@@ -1,0 +1,266 @@
+import type { Fill, Gradient, Keyframe, Layer, Obj, PathNode, Tween } from "../model/types";
+import { mkKeyframe, uid } from "../model/factory";
+import { applyEase } from "./easing";
+import { isColor, lerpColor } from "./color";
+import { makeSampler } from "./geometry";
+
+const clone = <T,>(v: T): T => structuredClone(v);
+
+// ---------------------------------------------------------------- queries
+export function layerEnd(l: Layer): number {
+  let e = 0;
+  for (const k of l.keys) e = Math.max(e, k.start + k.len);
+  for (const c of l.clips) e = Math.max(e, c.start + 1);
+  return e;
+}
+export function timelineLength(layers: Layer[]): number {
+  let e = 1;
+  for (const l of layers) e = Math.max(e, layerEnd(l));
+  return e;
+}
+export function keyAt(l: Layer, f: number): Keyframe | null {
+  for (const k of l.keys) if (f >= k.start && f < k.start + k.len) return k;
+  return null;
+}
+export function nextAdjacent(l: Layer, k: Keyframe): Keyframe | null {
+  const s = k.start + k.len;
+  return l.keys.find((x) => x.start === s) ?? null;
+}
+export function sortKeys(l: Layer) {
+  l.keys.sort((a, b) => a.start - b.start);
+}
+
+// ---------------------------------------------------------------- tween evaluation
+const MOTION_NUM = ["x", "y", "sx", "sy", "skx", "alpha", "tintAmt", "bright", "blur", "shBlur", "shDist", "shAngle", "glow"];
+const MOTION_COLOR = ["tint", "shColor", "glowColor"];
+const SKIP = new Set(["id", "kind", "name", "rot", "symbolId", "first", "loop", "onClick", "text", "ttype", "font", "align", "assetId", "closed", "star", "bold", "italic"]);
+
+function lerpNodes(a: PathNode[], b: PathNode[], t: number): PathNode[] {
+  if (a.length !== b.length) return a;
+  return a.map((p, i) => {
+    const q = b[i];
+    const l = (u: number, v: number) => u + (v - u) * t;
+    return { x: l(p.x, q.x), y: l(p.y, q.y), ix: l(p.ix, q.ix), iy: l(p.iy, q.iy), ox: l(p.ox, q.ox), oy: l(p.oy, q.oy) };
+  });
+}
+function lerpFill(a: Fill, b: Fill, t: number): Fill {
+  if (typeof a === "string" && typeof b === "string") return lerpColor(a, b, t);
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    if (a.stops.length !== b.stops.length || a.type !== b.type) return t < 0.5 ? a : b;
+    const g: Gradient = {
+      type: a.type,
+      angle: a.angle + (b.angle - a.angle) * t,
+      stops: a.stops.map((s, i) => ({ o: s.o + (b.stops[i].o - s.o) * t, c: lerpColor(s.c, b.stops[i].c, t) })),
+    };
+    return g;
+  }
+  return t < 0.5 ? a : b;
+}
+
+export function lerpObj(a: Obj, b: Obj, t: number, tw: Tween): Obj {
+  const out: Record<string, unknown> = { ...a };
+  const A = a as unknown as Record<string, unknown>;
+  const B = b as unknown as Record<string, unknown>;
+  const lerp = (u: number, v: number) => u + (v - u) * t;
+  for (const k of MOTION_NUM) {
+    if (typeof A[k] === "number" && typeof B[k] === "number") out[k] = lerp(A[k] as number, B[k] as number);
+  }
+  for (const k of MOTION_COLOR) {
+    if (typeof A[k] === "string" && typeof B[k] === "string") out[k] = lerpColor(A[k] as string, B[k] as string, t);
+  }
+  // rotation with direction control
+  let diff = b.rot - a.rot;
+  if (tw.rotate === "cw") {
+    diff = ((diff % 360) + 360) % 360;
+    diff += 360 * Math.max(0, tw.turns);
+  } else if (tw.rotate === "ccw") {
+    diff = -((((-diff) % 360) + 360) % 360);
+    diff -= 360 * Math.max(0, tw.turns);
+  }
+  out.rot = a.rot + diff * t;
+
+  if (tw.kind === "shape") {
+    for (const k of Object.keys(A)) {
+      if (SKIP.has(k) || MOTION_NUM.includes(k) || MOTION_COLOR.includes(k)) continue;
+      const av = A[k];
+      const bv = B[k];
+      if (typeof av === "number" && typeof bv === "number") out[k] = lerp(av, bv);
+      else if (k === "fill") out[k] = lerpFill(av as Fill, bv as Fill, t);
+      else if (isColor(av) && isColor(bv)) out[k] = lerpColor(av, bv, t);
+      else if (k === "nodes" && Array.isArray(av) && Array.isArray(bv)) out[k] = lerpNodes(av as PathNode[], bv as PathNode[], t);
+    }
+  }
+  return out as unknown as Obj;
+}
+
+export interface Resolved {
+  kf: Keyframe;
+  objs: Obj[];
+  t: number;
+}
+
+export function resolveLayer(l: Layer, f: number): Resolved | null {
+  const kf = keyAt(l, f);
+  if (!kf) return null;
+  const tw = kf.tween;
+  if (!tw) return { kf, objs: kf.objs, t: 0 };
+  const nk = nextAdjacent(l, kf);
+  if (!nk) return { kf, objs: kf.objs, t: 0 };
+  const lin = (f - kf.start) / kf.len;
+  const te = applyEase(lin, tw);
+  const sampler = tw.path && tw.path.length > 1 ? makeSampler(tw.path) : null;
+  const p0 = sampler ? sampler.at(0) : null;
+  const pt = sampler ? sampler.at(te) : null;
+  const objs = kf.objs.map((a) => {
+    const b = nk.objs.find((o) => o.id === a.id);
+    if (!b) return a;
+    const r = lerpObj(a, b, te, tw);
+    if (sampler && pt && p0) {
+      r.x = a.x + (pt.x - p0.x);
+      r.y = a.y + (pt.y - p0.y);
+      if (tw.orient) r.rot += pt.angle - p0.angle;
+    }
+    return r;
+  });
+  return { kf, objs, t: lin };
+}
+
+// ---------------------------------------------------------------- frame editing (mutating, operate on a draft layer)
+/** Remove frames [a,b) without shifting. Trims / splits keyframes as required. */
+export function cutRange(l: Layer, a: number, b: number) {
+  const out: Keyframe[] = [];
+  for (const k of l.keys) {
+    const s = k.start;
+    const e = k.start + k.len;
+    if (e <= a || s >= b) {
+      out.push(k);
+      continue;
+    }
+    if (s < a) {
+      const left = { ...k, len: a - s };
+      out.push(left);
+    }
+    if (e > b) {
+      const right: Keyframe = { ...clone(k), id: uid("k"), start: b, len: e - b };
+      if (s >= a) {
+        // keyframe start was removed: right piece inherits content, but is only a plain keyframe
+        right.label = k.label;
+      } else {
+        right.tween = null;
+        right.label = "";
+        right.action = "";
+      }
+      out.push(right);
+    }
+  }
+  l.keys = out;
+  sortKeys(l);
+}
+
+export function shiftFrom(l: Layer, f: number, delta: number) {
+  for (const k of l.keys) if (k.start >= f) k.start += delta;
+  l.clips.forEach((c) => {
+    if (c.start >= f) c.start += delta;
+  });
+}
+
+export function insertFrames(l: Layer, at: number, n = 1) {
+  const cover = keyAt(l, at);
+  if (cover) {
+    cover.len += n;
+    for (const k of l.keys) if (k !== cover && k.start > at) k.start += n;
+    return;
+  }
+  const prev = [...l.keys].sort((a, b) => b.start - a.start).find((k) => k.start + k.len <= at);
+  if (prev) prev.len = at + n - prev.start;
+}
+
+export function removeFrames(l: Layer, at: number, n = 1) {
+  cutRange(l, at, at + n);
+  for (const k of l.keys) if (k.start >= at + n) k.start -= n;
+  for (const c of l.clips) if (c.start >= at + n) c.start -= n;
+}
+
+export function insertKeyframe(l: Layer, f: number, blank = false): Keyframe {
+  let cover = keyAt(l, f);
+  if (!cover) {
+    const prev = [...l.keys].sort((a, b) => b.start - a.start).find((k) => k.start + k.len <= f);
+    if (!prev) {
+      const nk = mkKeyframe(f, 1, []);
+      l.keys.push(nk);
+      sortKeys(l);
+      return nk;
+    }
+    prev.len = f - prev.start;
+    const nk = mkKeyframe(f, 1, blank ? [] : clone(prev.objs));
+    l.keys.push(nk);
+    sortKeys(l);
+    return nk;
+  }
+  if (cover.start === f) {
+    if (blank) {
+      cover.objs = [];
+      cover.tween = null;
+    }
+    return cover;
+  }
+  const end = cover.start + cover.len;
+  let objs: Obj[] = [];
+  if (!blank) {
+    const res = resolveLayer(l, f);
+    objs = clone(res ? res.objs : cover.objs);
+  }
+  const nk = mkKeyframe(f, end - f, objs);
+  if (cover.tween && !blank) {
+    nk.tween = { ...clone(cover.tween), path: null };
+    cover.tween = { ...cover.tween, path: null };
+  }
+  cover.len = f - cover.start;
+  l.keys.push(nk);
+  sortKeys(l);
+  cover = null;
+  return nk;
+}
+
+/** Shift+F6: turn a keyframe back into held frames of the previous keyframe (or blank if first). */
+export function clearKeyframe(l: Layer, f: number) {
+  const k = keyAt(l, f);
+  if (!k) return;
+  const prev = [...l.keys].filter((x) => x.start + x.len === k.start).pop();
+  if (prev && k.start === f) {
+    prev.len += k.len;
+    l.keys = l.keys.filter((x) => x !== k);
+  } else if (k.start === f) {
+    k.objs = [];
+    k.tween = null;
+  }
+}
+
+/** Return the keyframe that should receive edits at frame f (creating / baking when needed). */
+export function editableKeyframe(l: Layer, f: number): Keyframe {
+  const cover = keyAt(l, f);
+  if (!cover) return insertKeyframe(l, f, true);
+  if (cover.tween && f > cover.start && nextAdjacent(l, cover)) return insertKeyframe(l, f, false);
+  return cover;
+}
+
+export function createTween(l: Layer, f: number, tw: Tween): boolean {
+  const k = keyAt(l, f);
+  if (!k) return false;
+  let nk = nextAdjacent(l, k);
+  if (!nk) {
+    if (k.len < 2) {
+      k.len = Math.max(2, k.len);
+    }
+    // turn the last frame of the span into the end keyframe
+    const endFrame = k.start + k.len - 1;
+    const created = insertKeyframe(l, endFrame, false);
+    nk = created;
+  }
+  k.tween = tw;
+  return true;
+}
+
+export function frameSpan(k: Keyframe) {
+  return [k.start, k.start + k.len - 1] as const;
+}

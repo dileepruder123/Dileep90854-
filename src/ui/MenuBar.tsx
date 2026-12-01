@@ -1,0 +1,165 @@
+import { useEffect, useRef, useState } from "react";
+import { Clapperboard, Download, Redo2, Undo2 } from "lucide-react";
+import { set, useStore, isDirty } from "../store";
+import { applyWorkspace, COMMANDS, comboFor, runCmd, WORKSPACE_NAMES } from "../commands";
+import { cx, IconBtn } from "./common";
+
+interface MI {
+  cmd?: string;
+  label?: string;
+  onClick?: () => void;
+  sep?: boolean;
+  checked?: boolean;
+  disabled?: boolean;
+}
+
+export default function MenuBar() {
+  const [open, setOpen] = useState<string | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  const show = useStore((s) => s.show);
+  const ws = useStore((s) => s.ws);
+  const wsName = useStore((s) => s.wsName);
+  const onion = useStore((s) => s.onion);
+  const loop = useStore((s) => s.loop);
+  const mute = useStore((s) => s.mute);
+  const overrides = useStore((s) => s.shortcuts);
+  const histIdx = useStore((s) => s.histIdx);
+  const histLen = useStore((s) => s.hist.length);
+  const name = useStore((s) => s.doc.name);
+  const dirty = useStore((s) => isDirty(s));
+  const hasSel = useStore((s) => s.selIds.length > 0);
+  const hasClip = useStore((s) => s.clipObjs.length > 0);
+
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(null);
+    };
+    const k = (e: KeyboardEvent) => e.key === "Escape" && setOpen(null);
+    window.addEventListener("pointerdown", h);
+    window.addEventListener("keydown", k);
+    return () => {
+      window.removeEventListener("pointerdown", h);
+      window.removeEventListener("keydown", k);
+    };
+  }, [open]);
+
+  const c = (cmd: string, extra: Partial<MI> = {}): MI => ({ cmd, ...extra });
+  const SEP: MI = { sep: true };
+  const menus: Record<string, MI[]> = {
+    File: [
+      c("file.start"), c("file.open"), c("file.save"), SEP,
+      c("file.import"), c("file.importLib"), SEP,
+      c("file.export"), c("ctl.test"), SEP,
+      c("file.docSettings"),
+    ],
+    Edit: [
+      c("edit.undo", { disabled: histIdx <= 0 }), c("edit.redo", { disabled: histIdx >= histLen - 1 }), SEP,
+      c("edit.cut", { disabled: !hasSel }), c("edit.copy", { disabled: !hasSel }), c("edit.paste", { disabled: !hasClip }), c("edit.pasteInPlace", { disabled: !hasClip }),
+      c("edit.duplicate", { disabled: !hasSel }), c("edit.delete", { disabled: !hasSel }), SEP,
+      c("edit.selectAll"), c("edit.deselect"), SEP, c("edit.shortcuts"),
+    ],
+    View: [
+      c("view.zoomIn"), c("view.zoomOut"), c("view.100"), c("view.fit"), SEP,
+      c("view.rulers", { checked: show.rulers }), c("view.grid", { checked: show.grid }), c("view.guides", { checked: show.guides }), SEP,
+      c("view.snapGrid", { checked: show.snapGrid }), c("view.snapGuides", { checked: show.snapGuides }), c("view.snapObjects", { checked: show.snapObjects }), SEP,
+      c("view.clearGuides"),
+    ],
+    Insert: [
+      c("ins.newSymbol"), c("mod.convert"), SEP,
+      c("ins.layer"), c("ins.audioLayer"), SEP,
+      c("tl.frame"), c("tl.key"), c("tl.blank"), SEP,
+      c("tl.motion"), c("tl.shape"), c("tl.removeTween"),
+    ],
+    Modify: [
+      c("mod.convert"), c("mod.breakApart"), SEP,
+      c("mod.front"), c("mod.forward"), c("mod.backward"), c("mod.back"), SEP,
+      c("mod.flipH"), c("mod.flipV"), SEP,
+      c("tl.removeFrame"), c("tl.clearKey"), c("tl.copyFrames"), c("tl.cutFrames"), c("tl.pasteFrames"),
+    ],
+    Control: [
+      c("ctl.play"), c("ctl.first"), c("ctl.prev"), c("ctl.next"), c("ctl.last"), SEP,
+      c("ctl.loop", { checked: loop }), c("ctl.mute", { checked: mute }), SEP,
+      c("tl.onion", { checked: onion.on }), c("tl.onionOutline", { checked: onion.outline }), SEP,
+      c("ctl.test"),
+    ],
+    Window: [
+      c("win.timeline", { checked: ws.showTimeline }), c("win.tools", { checked: ws.showTools }), c("win.right", { checked: ws.showRight }), c("win.panel2", { checked: ws.showPanel2 }), SEP,
+      c("win.properties"), c("win.library"), SEP,
+      ...WORKSPACE_NAMES.map((n) => ({ label: `Workspace: ${n}`, checked: wsName === n, onClick: () => applyWorkspace(n) })),
+    ],
+    Help: [c("edit.shortcuts"), c("help.about")],
+  };
+
+  return (
+    <div className="flex h-9 shrink-0 items-center gap-1 border-b border-ink-700 bg-ink-900 pl-2 pr-2" ref={ref}>
+      <button className="mr-2 flex items-center gap-2 rounded px-1.5 py-1 hover:bg-ink-800" title="Start screen" onClick={() => set({ screen: "start", playing: false })}>
+        <span className="grid h-6 w-6 place-items-center rounded-md bg-gradient-to-br from-violet-500 to-indigo-600 text-white shadow shadow-indigo-900/50">
+          <Clapperboard size={14} />
+        </span>
+        <span className="hidden text-[12px] font-bold tracking-tight text-ink-100 md:block">Animation Studio</span>
+      </button>
+      {Object.entries(menus).map(([label, items]) => (
+        <div key={label} className="relative">
+          <button
+            onClick={() => setOpen(open === label ? null : label)}
+            onMouseEnter={() => open && setOpen(label)}
+            className={cx("h-7 rounded px-2.5 text-[12px] font-medium", open === label ? "bg-ink-700 text-white" : "text-ink-200 hover:bg-ink-800")}
+          >
+            {label}
+          </button>
+          {open === label && (
+            <div className="pop absolute left-0 top-8 z-[150] min-w-[250px] rounded-lg border border-ink-600 bg-ink-800/98 p-1 shadow-2xl shadow-black/60 backdrop-blur">
+              {items.map((it, i) => {
+                if (it.sep) return <div key={i} className="my-1 h-px bg-ink-700" />;
+                const cmd = it.cmd ? COMMANDS.find((x) => x.id === it.cmd) : undefined;
+                const label2 = it.label ?? cmd?.label ?? "";
+                const key = cmd ? comboFor(cmd, overrides) : "";
+                return (
+                  <button
+                    key={i}
+                    disabled={it.disabled}
+                    onClick={() => {
+                      setOpen(null);
+                      if (it.onClick) it.onClick();
+                      else if (it.cmd) runCmd(it.cmd);
+                    }}
+                    className="flex h-6 w-full items-center gap-2 rounded px-2 text-left text-[12px] text-ink-100 hover:bg-accent hover:text-white disabled:pointer-events-none disabled:opacity-35"
+                  >
+                    <span className="w-3 text-center text-[11px]">{it.checked ? "✓" : ""}</span>
+                    <span className="flex-1">{label2}</span>
+                    {key && <span className="text-[10px] text-ink-400">{key.replace("Ctrl", "Ctrl")}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ))}
+      <div className="mx-auto flex items-center gap-2 text-[11px] text-ink-300">
+        <span className="font-medium text-ink-100">{name}</span>
+        <span className={cx("h-1.5 w-1.5 rounded-full", dirty ? "bg-amber-400" : "bg-emerald-400")} title={dirty ? "Unsaved changes" : "Saved"} />
+        <span className="text-ink-500">{dirty ? "Unsaved" : "Saved"}</span>
+      </div>
+      <IconBtn title="Undo (Ctrl+Z)" disabled={histIdx <= 0} onClick={() => runCmd("edit.undo")}><Undo2 size={14} /></IconBtn>
+      <IconBtn title="Redo (Ctrl+Y)" disabled={histIdx >= histLen - 1} onClick={() => runCmd("edit.redo")}><Redo2 size={14} /></IconBtn>
+      <span className="mx-1 h-4 w-px bg-ink-700" />
+      <select
+        value={wsName}
+        onChange={(e) => applyWorkspace(e.target.value)}
+        className="h-6 rounded border border-ink-700 bg-ink-850 px-1.5 text-[11px] text-ink-200 outline-none"
+        title="Workspace"
+      >
+        {WORKSPACE_NAMES.map((n) => (
+          <option key={n}>{n}</option>
+        ))}
+      </select>
+      <button onClick={() => runCmd("ctl.test")} className="flex h-6 items-center gap-1 rounded bg-ink-700 px-2 text-[11px] font-medium text-ink-100 hover:bg-ink-600" title="Test Movie (Ctrl+Enter)">
+        ▶ Test
+      </button>
+      <button onClick={() => runCmd("file.export")} className="flex h-6 items-center gap-1 rounded bg-accent px-2.5 text-[11px] font-semibold text-white hover:brightness-110" title="Export (Ctrl+Shift+E)">
+        <Download size={12} /> Export
+      </button>
+    </div>
+  );
+}
