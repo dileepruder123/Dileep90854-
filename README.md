@@ -16,6 +16,8 @@ Other scripts:
 
 ```bash
 npm run build        # single-file dist/index.html (everything inlined, open it directly)
+npm run build:site   # same build copied to site/animate-studio.html — the one-file website
+npm run verify:site  # boots the built site headlessly and checks it renders
 npm test             # 83 node:test cases
 npm run typecheck    # tsc --noEmit
 npm run render:demo  # headless render of the demo project → output/*.png, demo.gif, demo-frame.svg
@@ -36,6 +38,7 @@ npm run render:demo  # headless render of the demo project → output/*.png, dem
 | `src/completion.ts` | colour sets, library folders/relink, audio clip editing, export profiles + batch, workspaces, brush presets, GIF/sequence/video import, automation host |
 | `tests/` | `node:test` suites (engine, model, integration) |
 | `scripts/render-demo.ts` | headless demo render |
+| `site/animate-studio.html` | the whole editor as ONE self-contained website file (open it, no server) |
 | `docs/` | `CONCEPT_STATUS.md` (audit), `FEATURE_MATRIX.md`, `PARITY_AUDIT.md`, `ROADMAP.md`, `PHASE6/7/8.md`, `COMPLETION.md`, `CHANGES.md` |
 
 ## Keyboard primer

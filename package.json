@@ -9,7 +9,9 @@
     "preview": "vite preview",
     "test": "tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "render:demo": "tsx scripts/render-demo.ts"
+    "render:demo": "tsx scripts/render-demo.ts",
+    "build:site": "node scripts/build-site.mjs",
+    "verify:site": "node scripts/verify-site.mjs"
   },
   "dependencies": {
     "clsx": "2.1.1",

@@ -179,7 +179,18 @@ This file records every change made on top of the original upload (`d4b525b` —
 
 ---
 
-## 5 · Verify it
+## 5 · One-file website
+
+`site/animate-studio.html` (722 KB) is the entire editor — React, styles, all 8 phases and the
+final integration pass — inlined into a single HTML document. Open it from disk (`file://`) or
+copy it to any static host: no server, no `npm install`, no network calls.
+
+```bash
+npm run build:site    # rebuild it (scripts/build-site.mjs)
+npm run verify:site   # boot it headlessly: renders 26 buttons, 0 problems
+```
+
+## 6 · Verify it
 
 ```bash
 npm install
@@ -190,7 +201,7 @@ npm run dev          # http://localhost:5173
 npm run render:demo  # output/*.png + demo.gif + demo-frame.svg from the real renderer
 ```
 
-## 6 · Deliberately not implemented (labelled External in-app)
+## 7 · Deliberately not implemented (labelled External in-app)
 
 - **WebGL renderer** — Canvas 2D only; the misleading “WebGL” target was removed.
 - **MP4/H.264** — no scriptable encoder; WebM (MediaRecorder) is the real video export.
@@ -201,7 +212,7 @@ npm run render:demo  # output/*.png + demo.gif + demo-frame.svg from the real re
 - Performance: offscreen layer buffers and worker rendering are not implemented (the two
   remaining Partial rows in `docs/CONCEPT_STATUS.md`).
 
-## 7 · Where to read more
+## 8 · Where to read more
 
 `docs/CONCEPT_STATUS.md` (verdict per concept) · `docs/COMPLETION.md` (final pass) ·
 `docs/CHANGES.md` (every commit/file) · `docs/PHASE6.md`, `PHASE7.md`, `PHASE8.md` ·
