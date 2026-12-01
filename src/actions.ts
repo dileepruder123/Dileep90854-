@@ -1,5 +1,5 @@
 import type {
-  AudioClip, Doc, Fill, Keyframe, Layer, LayerType, Obj, PathNode, PathObj, ShapeObj, SymbolType, Tween,
+  AudioClip, Doc, Fill, Keyframe, Layer, LayerType, Obj, PathNode, PathObj, ShapeObj, StrokeStyle, SymbolType, Tween,
 } from "./model/types";
 import {
   mkBitmap, mkKeyframe, mkLayer, mkSymbol, mkSymbolInstance, mkTween, mkText, mkPath, uid,
@@ -329,6 +329,19 @@ export function applyStroke(stroke: string | null) {
     if (isShape(o)) o.stroke = stroke;
   });
 }
+export function setStrokeStyle(patch: Partial<StrokeStyle>, label = "Stroke Style") {
+  updateSelected(label, (o) => {
+    if (!isShape(o)) return;
+    const cur: StrokeStyle = o.strokeStyle ?? {};
+    const next: StrokeStyle = { ...cur, ...patch };
+    // Drop keys at their neutral value so documents stay small and comparable.
+    if (next.align === "center") delete next.align;
+    if (next.taper === "none") delete next.taper;
+    if (next.minWidth !== undefined && next.taper === undefined) delete next.minWidth;
+    o.strokeStyle = next;
+  });
+}
+
 export function applyStrokeWidth(sw: number) {
   set({ sw });
   updateSelected("Stroke width", (o) => {

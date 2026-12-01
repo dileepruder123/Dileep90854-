@@ -251,6 +251,47 @@ export function makeSampler(nodes: PathNode[]): PathSampler {
   };
 }
 
+/** Tapered width at normalised distance `t` along a stroke. */
+export function taperWidth(t: number, sw: number, taper: "none" | "both" | "start" | "end", minW = 0.15): number {
+  if (taper === "none") return sw;
+  const m = Math.max(0.01, Math.min(1, minW));
+  const ramp = (u: number) => m + (1 - m) * Math.max(0, Math.min(1, u));
+  if (taper === "both") return sw * ramp(2 * Math.min(t, 1 - t));
+  if (taper === "start") return sw * ramp(2 * t);
+  return sw * ramp(2 * (1 - t));
+}
+
+/**
+ * Outline polygon of a variable-width stroke: the centreline is sampled, each
+ * sample offset by half its tapered width along the local normal, and the two
+ * sides are joined into one closed ring. Used by the canvas renderer and the
+ * SVG / vector exporters so tapered strokes are real geometry everywhere.
+ */
+export function taperOutline(
+  nodes: PathNode[], closed: boolean, sw: number, taper: "none" | "both" | "start" | "end", minW = 0.15,
+): Pt[] {
+  const pts = flattenNodes(nodes, closed, 24);
+  if (pts.length < 2) return [];
+  const seg: number[] = [0];
+  for (let i = 1; i < pts.length; i++) seg.push(seg[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const total = seg[seg.length - 1] || 1;
+  const left: Pt[] = [];
+  const right: Pt[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const w = Math.max(0.1, taperWidth(seg[i] / total, sw, taper, minW)) / 2;
+    const a = pts[Math.max(0, i - 1)];
+    const b = pts[Math.min(pts.length - 1, i + 1)];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+    left.push([pts[i][0] + nx * w, pts[i][1] + ny * w]);
+    right.push([pts[i][0] - nx * w, pts[i][1] - ny * w]);
+  }
+  return left.concat(right.reverse());
+}
+
 /** Catmull-Rom style smoothing of raw points into bezier nodes. */
 export function smoothNodes(pts: Pt[], closed = false, tension = 0.5): PathNode[] {
   const n = pts.length;

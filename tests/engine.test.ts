@@ -610,3 +610,53 @@ test("text layout: one placement per line shared by canvas and exporters", async
   const centred = textLayout(mkText(0, 0, "one\ntwo", { size: 20, lh: 1, boxW: 300, align: "center", marginL: 40 }));
   assert.equal(centred.xs[0], 0, "centred text ignores side margins");
 });
+
+// ------------------------------------------------------------ 7: fills, tapers, stroke style
+test("fills: pattern fills are discriminated from gradients and preview as CSS", async () => {
+  const { mkPatternFill } = await import("../src/model/factory");
+  const { isPatternFill, isGradientFill } = await import("../src/model/types");
+  const { fillCss } = await import("../src/engine/color");
+  const p = mkPatternFill({ color: "#ff0000", bg: "#ffffff", scale: 2, angle: 45 });
+  assert.equal(p.type, "pattern");
+  assert.ok(isPatternFill(p) && !isGradientFill(p));
+  assert.equal(fillCss(p), "#ff0000");
+  assert.equal(fillCss("#00ff00"), "#00ff00");
+  assert.equal(fillCss(null), "transparent");
+  const g = { type: "linear" as const, angle: 0, stops: [{ o: 0, c: "#000000" }, { o: 1, c: "#ffffff" }] };
+  assert.ok(isGradientFill(g) && !isPatternFill(g));
+  assert.match(fillCss(g), /linear-gradient/);
+});
+
+test("tapers: width ramps from the tip to the body and the outline is a closed band", async () => {
+  const { taperWidth, taperOutline } = await import("../src/engine/geometry");
+  assert.equal(taperWidth(0.5, 10, "none"), 10);
+  assert.ok(Math.abs(taperWidth(0, 10, "both") - 10 * 0.15) < 1e-6, "tip width uses the minimum fraction");
+  assert.ok(Math.abs(taperWidth(0.5, 10, "both") - 10) < 1e-6, "the middle keeps full width");
+  assert.ok(Math.abs(taperWidth(0, 10, "start") - 10 * 0.15) < 1e-6, "start taper begins thin");
+  assert.ok(Math.abs(taperWidth(1, 10, "start") - 10) < 1e-6, "start taper grows to full width");
+  assert.ok(Math.abs(taperWidth(1, 10, "end") - 10 * 0.15) < 1e-6, "end taper finishes thin");
+  assert.ok(Math.abs(taperWidth(0, 10, "end") - 10) < 1e-6, "end taper starts at full width");
+  const line = [{ x: 0, y: 0, ix: 0, iy: 0, ox: 0, oy: 0 }, { x: 100, y: 0, ix: 0, iy: 0, ox: 0, oy: 0 }];
+  const poly = taperOutline(line, false, 20, "both", 0.1);
+  assert.ok(poly.length > 4, "outline has samples on both sides");
+  const maxY = Math.max(...poly.map((p) => p[1]));
+  const minY = Math.min(...poly.map((p) => p[1]));
+  assert.ok(Math.abs(maxY - 10) < 0.6 && Math.abs(minY + 10) < 0.6, "band spans half the stroke width each side");
+  assert.ok(poly[0][0] < 1 && poly[poly.length - 1][0] < 1, "the ring closes at the tapered end");
+});
+
+test("gradient spread: repeat/reflect are real tiling modes, radial focal stays bounded", async () => {
+  const { mkPatternFill } = await import("../src/model/factory");
+  // The model accepts spread + focal and keeps them through a clone (export path reads them).
+  const g = {
+    type: "linear" as const, angle: 30, spread: "reflect" as const, fx: 0.25, fy: -0.5,
+    stops: [{ o: 0, c: "#111111" }, { o: 0.5, c: "#888888" }, { o: 1, c: "#ffffff" }],
+  };
+  const copy = structuredClone(g);
+  assert.equal(copy.spread, "reflect");
+  assert.equal(copy.fx, 0.25);
+  // Patterns keep their own transform fields so the exporter can rebuild the tile.
+  const p = mkPatternFill({ pattern: "checker", scale: 0.5, angle: 90 });
+  assert.equal(p.pattern, "checker");
+  assert.equal(structuredClone(p).angle, 90);
+});

@@ -15,6 +15,7 @@ import { keyAt, nextAdjacent } from "../engine/timeline";
 import { onAssetChange } from "../engine/assets";
 import { cameraAt } from "../engine/camera";
 import { bonesAtFrame, solveFK } from "../engine/rig";
+import { isGradientFill } from "../model/types";
 import type { Fill, Gradient, Obj, PathNode, ShapeObj } from "../model/types";
 import { meshCells, nodeIndex } from "../engine/warp";
 import { activeScene, sceneBackground, transitionAlpha } from "../engine/scenes";
@@ -23,11 +24,9 @@ import { mkOval, mkPath, mkRect, mkStar, node } from "../model/factory";
 import { openContextMenu, cx, IconBtn } from "./common";
 import { fontString, measureText } from "../engine/geometry";
 import { rgbaCss } from "../engine/color";
-
 void _bp;
 const RULER = 18;
 const HANDLES: Pt[] = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]];
-
 type Drag =
   | { t: "pan"; sx: number; sy: number; ox: number; oy: number }
   | { t: "move"; start: Pt; orig: Record<string, Pt>; bounds: Rect; moved: boolean; hit: string; shift: boolean; targets: { x: number[]; y: number[] } }
@@ -48,36 +47,31 @@ type Drag =
       t: "grad"; id: string; mode: "move" | "scale";
       b: Rect; inv: Mat; start: Gradient; anchor: Pt; base: number;
     };
-
 interface Preview {
   mouse: Pt | null;
   snapX?: number;
   snapY?: number;
   pen: PathNode[];
 }
-
 function recenter(nodes: PathNode[], closed: boolean) {
   const b = nodeBounds(nodes, closed);
   const cx = b.x + b.w / 2;
   const cy = b.y + b.h / 2;
   return { x: cx, y: cy, nodes: nodes.map((n) => ({ ...n, x: n.x - cx, y: n.y - cy })) };
 }
-
 function isShapeObj(o: Obj): o is ShapeObj {
   return o.kind === "rect" || o.kind === "oval" || o.kind === "star" || o.kind === "path";
 }
-
 function gradFill(o: Obj | null): Gradient | null {
   if (!o || !isShapeObj(o)) return null;
   const f: Fill = o.fill;
-  return f && typeof f !== "string" ? f : null;
+  // On-stage gradient handles only make sense for gradient ramps, never patterns.
+  return isGradientFill(f) ? f : null;
 }
-
 /** Gradient centre in the object's local coordinate space. */
 function gradCentre(b: Rect, f: Gradient): Pt {
   return [b.x + b.w / 2 + (f.gx ?? 0) * b.w, b.y + b.h / 2 + (f.gy ?? 0) * b.h];
 }
-
 /** Axis angle (radians) and half-length of the gradient at its current scale. */
 function gradAxis(b: Rect, f: Gradient): { angle: number; len: number; base: number } {
   const k = f.gr ?? 1;
@@ -89,7 +83,6 @@ function gradAxis(b: Rect, f: Gradient): { angle: number; len: number; base: num
   const base = Math.max(b.w, b.h) / 2 || 1;
   return { angle: Math.PI / 2, len: base * k, base };
 }
-
 interface BrushOpts {
   size: number;
   fluid: boolean;
@@ -98,7 +91,6 @@ interface BrushOpts {
   smoothing: number; // 0-100, width smoothing strength
   zoom: number;
 }
-
 /**
  * Turn a raw pointer polyline into a closed brush outline. Width is driven by
  * stylus pressure (when the device reports it), speed (fluid brush), and an
@@ -118,7 +110,6 @@ function brushOutline(raw: { p: Pt; pr: number; t: number }[], o: BrushOpts): Pt
     const c = pts[0]?.p ?? [0, 0];
     return Array.from({ length: 14 }, (_, i) => [c[0] + Math.cos((i / 14) * Math.PI * 2) * R, c[1] + Math.sin((i / 14) * Math.PI * 2) * R] as Pt);
   }
-
   // radii: base width, pressure, speed
   let radii = pts.map((pt, i) => {
     const pen = o.pressure && pt.pr > 0 ? 0.12 + pt.pr * 0.88 : 1;
@@ -128,13 +119,11 @@ function brushOutline(raw: { p: Pt; pr: number; t: number }[], o: BrushOpts): Pt
     const speedK = 1 - Math.min(0.55, v * 0.12 * o.zoom);
     return R * Math.max(0.15, pen === 1 ? speedK : pen * 0.5 + speedK * 0.5);
   });
-
   // width smoothing (fluid brush): box blur passes over the radius profile
   const passes = o.fluid ? Math.round((o.smoothing / 100) * 4) : Math.round((o.smoothing / 100) * 2);
   for (let pass = 0; pass < passes; pass++) {
     radii = radii.map((r, i) => (radii[Math.max(0, i - 1)] + r * 2 + radii[Math.min(radii.length - 1, i + 1)]) / 4);
   }
-
   // end taper by arc length
   const taper = Math.max(0, Math.min(100, o.taper)) / 100;
   if (taper > 0.001) {
@@ -150,7 +139,6 @@ function brushOutline(raw: { p: Pt; pr: number; t: number }[], o: BrushOpts): Pt
       return r * k;
     });
   }
-
   const left: Pt[] = [];
   const right: Pt[] = [];
   const n = pts.length;
@@ -180,7 +168,6 @@ function brushOutline(raw: { p: Pt; pr: number; t: number }[], o: BrushOpts): Pt
   const startCap = cap(pts[0].p, right[0], left[0], radii[0]);
   return [...left, ...endCap, ...right.reverse(), ...startCap];
 }
-
 export default function Stage() {
   const wrap = useRef<HTMLDivElement>(null);
   const cvs = useRef<HTMLCanvasElement>(null);
@@ -197,7 +184,6 @@ export default function Stage() {
   const editingText = useStore((s) => s.editingText);
   const tool = useStore((s) => s.tool);
   const rulersOn = show.rulers;
-
   const off = (s: S): Pt => (s.editStack.length ? [s.doc.w / 2, s.doc.h / 2] : [0, 0]);
   const toCtx = (sx: number, sy: number, s = getState()): Pt => {
     const o = off(s);
@@ -207,7 +193,6 @@ export default function Stage() {
     const o = off(s);
     return [s.view.ox + (p[0] + o[0]) * s.view.zoom, s.view.oy + (p[1] + o[1]) * s.view.zoom];
   };
-
   // ------------------------------------------------------------------ drawing
   const draw = useCallback(() => {
     const c = cvs.current;
@@ -223,7 +208,6 @@ export default function Stage() {
     const d = s.doc;
     const inSym = s.editStack.length > 0;
     const [offx, offy] = off(s);
-
     // stage
     ctx.save();
     ctx.translate(ox, oy);
@@ -233,7 +217,6 @@ export default function Stage() {
     ctx.fillStyle = sceneBackground(d, activeScene(d));
     ctx.fillRect(0, 0, d.w, d.h);
     ctx.restore();
-
     const layers = curLayers(s);
     ctx.save();
     ctx.translate(ox, oy);
@@ -251,7 +234,6 @@ export default function Stage() {
     }
     renderLayers(ctx, layers, s.frame, opts);
     ctx.restore();
-
     // scene transition: "fade" dips in from black over the first frames
     if (s.playing) {
       const alpha = transitionAlpha(activeScene(d), s.frame);
@@ -264,7 +246,6 @@ export default function Stage() {
         ctx.restore();
       }
     }
-
     // grid
     if (s.show.grid) {
       const gs = d.grid.size;
@@ -304,7 +285,6 @@ export default function Stage() {
       ctx.lineTo(rx, ry + 9);
       ctx.stroke();
     }
-
     // guides (locked guides are dashed)
     if (s.show.guides) {
       ctx.lineWidth = 1;
@@ -326,7 +306,6 @@ export default function Stage() {
       }
       ctx.setLineDash([]);
     }
-
     // camera frame + safe areas
     if (s.show.camera) {
       const cam = cameraAt(d, s.frame);
@@ -362,7 +341,6 @@ export default function Stage() {
       ctx.setLineDash([]);
       ctx.restore();
     }
-
     // rig skeleton overlay
     if (s.show.bones && d.rig && d.rig.bones.length && !inSym) {
       const joints = solveFK(bonesAtFrame(d.rig, s.frame));
@@ -396,7 +374,6 @@ export default function Stage() {
       }
       ctx.restore();
     }
-
     // selection
     const placed = selectedPlaced(s);
     const acc = "#6d7cff";
@@ -559,7 +536,6 @@ export default function Stage() {
       }
       for (const n of one.nodes) sq(toScreen(apply(M, n.x, n.y), s), 3.5);
     }
-
     // motion path
     const al = activeLayer(s);
     const kf = al ? keyAt(al, s.frame) : null;
@@ -612,7 +588,6 @@ export default function Stage() {
         sq(a, 4, "#fff3d6");
       }
     }
-
     // transient previews
     const dr = drag.current;
     ctx.lineWidth = 1.2;
@@ -732,7 +707,6 @@ export default function Stage() {
       ctx.lineTo(w, y);
       ctx.stroke();
     }
-
     // rulers
     if (s.show.rulers) {
       ctx.fillStyle = "#1b1c21";
@@ -804,7 +778,6 @@ export default function Stage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
   const schedule = useCallback(() => {
     if (raf.current) return;
     raf.current = requestAnimationFrame(() => {
@@ -812,7 +785,6 @@ export default function Stage() {
       draw();
     });
   }, [draw]);
-
   function shapeFromDrag(dr: Extract<Drag, { t: "draw" }>, s: S): Obj | null {
     let [x0, y0] = dr.a;
     let [x1, y1] = dr.b;
@@ -860,7 +832,6 @@ export default function Stage() {
     if (dr.tool === "star") return mkStar(cx, cy, w, hh, { ...style, sides: t.sides, star: t.star, depth: t.depth });
     return null;
   }
-
   // ------------------------------------------------------------------ lifecycle
   useEffect(() => {
     const unsub = subscribe(schedule);
@@ -871,7 +842,6 @@ export default function Stage() {
       cancelAnimationFrame(raf.current);
     };
   }, [schedule]);
-
   const fit = useCallback(() => {
     const s = getState();
     const { w, h } = dims.current;
@@ -881,7 +851,6 @@ export default function Stage() {
     const z = Math.max(0.05, Math.min(aw / s.doc.w, ah / s.doc.h, 2));
     set({ view: { zoom: z, ox: r + (w - r - s.doc.w * z) / 2, oy: r + (h - r - s.doc.h * z) / 2 } });
   }, []);
-
   useEffect(() => {
     const el = wrap.current!;
     const ro = new ResizeObserver(() => {
@@ -900,17 +869,14 @@ export default function Stage() {
     ro.observe(el);
     return () => ro.disconnect();
   }, [draw]);
-
   const fitTick = useStore((s) => s.fitTick);
   useEffect(() => {
     fit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitTick, rulersOn]);
-
   useEffect(() => {
     schedule();
   }, [doc, schedule]);
-
   // wheel zoom / pan
   useEffect(() => {
     const el = cvs.current!;
@@ -929,7 +895,6 @@ export default function Stage() {
     el.addEventListener("wheel", h, { passive: false });
     return () => el.removeEventListener("wheel", h);
   }, []);
-
   // spacebar pan + pen finalisation keys (capture phase so global shortcuts don't steal them)
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -956,13 +921,11 @@ export default function Stage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
   useEffect(() => {
     if (tool !== "pen" && pv.current.pen.length) finalizePen(false);
     schedule();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool]);
-
   // ------------------------------------------------------------------ helpers
   function finalizePen(close: boolean) {
     const s = getState();
@@ -982,7 +945,6 @@ export default function Stage() {
     );
     schedule();
   }
-
   function buildTargets(exclude: Set<string>) {
     const s = getState();
     const [ox, oy] = off(s);
@@ -1038,7 +1000,6 @@ export default function Stage() {
     pv.current.snapY = sy.at;
     return [p[0] + sx.d, p[1] + sy.d];
   }
-
   function pick(p: Pt, tolPx = 4, s = getState()) {
     const tol = tolPx / s.view.zoom;
     for (const pl of resolvedAll(s)) {
@@ -1047,12 +1008,10 @@ export default function Stage() {
     }
     return null;
   }
-
   function local(e: React.PointerEvent | React.MouseEvent): Pt {
     const r = wrap.current!.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
   }
-
   // ------------------------------------------------------------------ pointer down
   function onDown(e: React.PointerEvent<HTMLCanvasElement>) {
     if (e.button === 2) return;
@@ -1101,7 +1060,6 @@ export default function Stage() {
     }
     cap();
     const sp = (q: Pt) => toScreen(q, s);
-
     switch (s.tool) {
       case "select":
       case "subselect":
@@ -1357,7 +1315,6 @@ export default function Stage() {
         return;
     }
   }
-
   function eraseAt(p: Pt) {
     const s = getState();
     const tol = s.toolOpts.eraserSize / 2 / s.view.zoom;
@@ -1388,7 +1345,6 @@ export default function Stage() {
       });
     }
   }
-
   // ------------------------------------------------------------------ pointer move
   function onMove(e: React.PointerEvent<HTMLCanvasElement>) {
     const s = getState();
@@ -1631,7 +1587,6 @@ export default function Stage() {
       }
     }
   }
-
   // ------------------------------------------------------------------ pointer up
   function onUp(e: React.PointerEvent<HTMLCanvasElement>) {
     const dr = drag.current;
@@ -1716,7 +1671,6 @@ export default function Stage() {
     }
     schedule();
   }
-
   function commitFree(raw: { p: Pt; pr: number; t: number }[], s: S) {
     const z = s.view.zoom;
     if (s.tool === "brush") {
@@ -1749,7 +1703,6 @@ export default function Stage() {
     A.addObjects([drawn], "Pencil");
     A.mergeDrawn([drawn.id]);
   }
-
   function onDouble(e: React.MouseEvent<HTMLCanvasElement>) {
     const s = getState();
     const [sx, sy] = local(e);
@@ -1793,7 +1746,6 @@ export default function Stage() {
       }
     }
   }
-
   function onContext(e: React.MouseEvent) {
     e.preventDefault();
     const s = getState();
@@ -1831,12 +1783,10 @@ export default function Stage() {
       { label: "Flip Vertical", disabled: !has, onClick: () => A.flip("v") },
     ]);
   }
-
   // ------------------------------------------------------------------ text editor overlay
   const editObj = editingText ? resolvedAll(getState()).find((p) => p.obj.id === editingText)?.obj : null;
   const cursor =
     tool === "hand" ? "grab" : tool === "text" ? "text" : tool === "zoom" ? "zoom-in" : tool === "select" || tool === "transform" || tool === "subselect" ? "default" : "crosshair";
-
   const st = getState();
   let textBox: React.CSSProperties | null = null;
   if (editObj && editObj.kind === "text") {
@@ -1869,7 +1819,6 @@ export default function Stage() {
     }
     endGesture("Edit Text");
   };
-
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col bg-ink-900">
       <StageBar />
@@ -1940,7 +1889,6 @@ export default function Stage() {
     </div>
   );
 }
-
 function toolHint(t: string) {
   const h: Record<string, string> = {
     select: "Click to select · drag to move · Alt-drag duplicates · double-click a symbol to edit it",
@@ -1964,7 +1912,6 @@ function toolHint(t: string) {
   };
   return h[t] ?? "";
 }
-
 function StageBar() {
   const stack = useStore((s) => s.editStack);
   const syms = useStore((s) => s.doc.symbols);

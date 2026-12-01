@@ -20,7 +20,11 @@
 > picker with recent colours and palette import, oval arc/donut parameters,
 > area text and text on a path.
 >
-> **Build 6 (this one):** per-corner rectangle radii (model → geometry → renders →
+> **Build 7 (this one):** pattern + bitmap tiling fills, gradient repeat/reflect spread and
+> radial focal points, variable-width (tapered) strokes as real geometry, inside/outside stroke
+> alignment, and the missing Stroke Style panel. Full report: `docs/PHASE7.md`.
+>
+> **Build 6:** per-corner rectangle radii (model → geometry → renders →
 > Properties), a paragraph engine for text (paragraph spacing, first-line indent,
 > box margins, kerning, RTL direction) shared by the canvas renderer **and** the SVG
 > and vector-HTML5 exporters via `textLayout()`, frame comments/labels/colour markers

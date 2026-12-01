@@ -13,16 +13,16 @@ marked **External** instead of being faked.
 
 | Verdict | Items | Share |
 |---|---|---|
-| **Complete** — works end to end (model → render → save → export) | **61** | 69% |
+| **Complete** — works end to end (model → render → save → export) | **63** | 72% |
 | **Partial** — works, but specific sub-features are missing | **11** | 12% |
-| **Missing** — not implemented | **12** | 14% |
+| **Missing** — not implemented | **10** | 11% |
 | **External** — needs a browser API/codec/parser that is not in the repo | **4** | 5% |
 | **Total audited** | **88** | 100% |
 
 Your brief lists 61 concepts; because several of them bundle sub-features (e.g. “text”
 covers five text types, formatting, paragraphs, path text and bidi), the audit expands
-them into 88 verifiable items. **61 of 88 (69%) are fully integrated**
-into the repo today; 23 (26%) still need work and 4 are
+them into 88 verifiable items. **63 of 88 (72%) are fully integrated**
+into the repo today; 21 (24%) still need work and 4 are
 outside what a pure in-browser repo can honestly provide.
 
 ## Current build state
@@ -89,9 +89,9 @@ outside what a pure in-browser repo can honestly provide.
 | Colour formats/pickers/eyedropper/recent colours/palette import-export | **Complete** | `ColorPicker` HSV/RGB/A/HEX, `recentColors`, `importSwatches` |
 | Named colour sets | **Missing** | only a flat swatch list |
 | Gradients (linear/radial) with on-stage handles | **Complete** | `GradientEditor`, stage gradient drags, `gx/gy/gr` |
-| Bitmap/pattern fills, gradient repeat modes, focal point | **Missing** | `Fill = string | Gradient | null` |
-| Stroke styles: width, opacity, cap, join, miter, dash | **Complete** | `StrokeStyle` + Properties |
-| Variable-width strokes, stroke alignment | **Missing** | — |
+| Bitmap/pattern fills, gradient repeat modes, focal point | **Complete** | build 7 — `PatternFill`, `Gradient.spread/fx/fy`, `paintFor`, SVG `<pattern>`, runtime tiles |
+| Stroke styles: width, opacity, cap, join, miter, dash | **Complete** | `StrokeStyle` + new Stroke Style section in Properties (build 7) |
+| Variable-width strokes, stroke alignment | **Complete** | build 7 — `StrokeStyle.align/taper/minWidth`, `taperOutline`, canvas + SVG + vector HTML5 |
 
 ### 6 Text  ·  Complete 5 · Missing 1 · Partial 1
 
@@ -200,8 +200,6 @@ outside what a pure in-browser repo can honestly provide.
 
 | Pending item | Verdict | Planned phase | Size |
 |---|---|---|---|
-| Bitmap/pattern fills, gradient repeat modes + focal point | Missing | 7 | medium — new `Fill` variants + tiling renderer + exporters |
-| Variable-width strokes, stroke alignment | Missing | 7 | medium — width profile per node, needs path offsetting |
 | Brush presets library (spacing, texture, angle/roundness) | Missing | 7 | small/medium — preset model + panel |
 | Library folders, dependencies, relink + missing-asset dialog | Partial/Missing | 7 | medium |
 | Animated GIF frames + image sequence import | Missing | 7 | small — reuse `image/gif` decoder loop |

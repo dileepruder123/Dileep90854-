@@ -6,8 +6,11 @@ import {
 } from "lucide-react";
 import * as A from "../actions";
 import { beginGesture, endGesture, getState, jumpHistory, selectedObjs, set, toast, useStore } from "../store";
-import { hex6, parseColor, toHex, withAlpha } from "../engine/color";
-import type { Fill, Gradient } from "../model/types";
+import { fillCss, hex6, parseColor, toHex, withAlpha } from "../engine/color";
+import type { Fill, Gradient, PatternFill } from "../model/types";
+import { isGradientFill, isPatternFill } from "../model/types";
+import { mkPatternFill } from "../model/factory";
+import { getImageData } from "../engine/assets";
 import { Btn, Check, ColorField, IconBtn, NumField, Row, Select, cx } from "./common";
 import { downloadBlob } from "../io/project";
 import { pickFile } from "../commands";
@@ -196,6 +199,25 @@ function GradientEditor({ g, onChange }: { g: Gradient; onChange: (g: Gradient) 
         <NumField className="w-24" label="Pos" suffix="%" value={Math.round(g.stops[idx].o * 100)} min={0} max={100} decimals={0} onChange={(v) => onChange({ ...g, stops: g.stops.map((x, k) => (k === idx ? { ...x, o: v / 100 } : x)) })} />
         {g.type === "linear" && <NumField className="w-24" label="∠" suffix="°" value={g.angle} decimals={0} onChange={(v) => onChange({ ...g, angle: v })} />}
       </Row>
+      <Row>
+        <span className="w-12 text-[10px] uppercase tracking-wide text-ink-400">Spread</span>
+        <Select
+          className="flex-1"
+          value={g.type === "radial" ? "pad" : g.spread ?? "pad"}
+          onChange={(v) => onChange({ ...g, spread: v as Gradient["spread"] })}
+          options={
+            g.type === "radial"
+              ? [{ v: "pad", l: "Pad (radial spread not supported)" }]
+              : [{ v: "pad", l: "Pad" }, { v: "repeat", l: "Repeat" }, { v: "reflect", l: "Reflect" }]
+          }
+        />
+      </Row>
+      {g.type === "radial" && (
+        <Row>
+          <NumField className="w-24" label="Fx" suffix="%" value={Math.round((g.fx ?? 0) * 100)} min={-95} max={95} decimals={0} onChange={(v) => onChange({ ...g, fx: v / 100 })} />
+          <NumField className="w-24" label="Fy" suffix="%" value={Math.round((g.fy ?? 0) * 100)} min={-95} max={95} decimals={0} onChange={(v) => onChange({ ...g, fy: v / 100 })} />
+        </Row>
+      )}
       <div className="text-[10px] uppercase tracking-wide text-ink-300">Transform (drag the handles on stage)</div>
       <Row>
         <NumField className="w-24" label="X" suffix="%" value={Math.round((g.gx ?? 0) * 100)} min={-200} max={200} decimals={0} onChange={(v) => onChange({ ...g, gx: v / 100 })} />
@@ -217,12 +239,15 @@ export function ColorPanel() {
   const isFill = target === "fill";
   const value: Fill = isFill ? fill : stroke;
   const kind = value === null ? "none" : typeof value === "string" ? "solid" : value.type;
-  const apply = (v: Fill) => (isFill ? A.applyFill(v) : A.applyStroke(typeof v === "string" || v === null ? v : v.stops[0].c));
+  const apply = (v: Fill) =>
+    isFill ? A.applyFill(v) : A.applyStroke(typeof v === "string" || v === null ? v : isPatternFill(v) ? v.color : v.stops[0].c);
   const mkGrad = (type: "linear" | "radial"): Gradient => {
-    if (value && typeof value === "object") return { ...value, type };
+    if (isGradientFill(value)) return { ...value, type };
     const c = typeof value === "string" ? value : "#4f80ff";
     return { type, angle: 90, stops: [{ o: 0, c }, { o: 1, c: "#000000" }] };
   };
+  const mkPattern = (base: PatternFill | null, ink: string): PatternFill =>
+    base ?? mkPatternFill({ color: ink, bg: "#ffffff" });
   return (
     <div className="space-y-3 p-3">
       <div className="flex items-center gap-3">
@@ -233,7 +258,7 @@ export function ColorPanel() {
             </div>
           </button>
           <button title="Fill color" onClick={() => set({ colorTarget: "fill" })} className={cx("checker absolute left-0 top-0 z-10 h-7 w-7 overflow-hidden rounded border-2", isFill ? "border-accent" : "border-ink-500")}>
-            <div className="h-full w-full" style={{ background: fill ? (typeof fill === "string" ? fill : `linear-gradient(135deg, ${fill.stops.map((s) => s.c).join(",")})`) : "transparent" }}>
+            <div className="h-full w-full" style={{ background: fillCss(fill) }}>
               {!fill && <div className="absolute left-0 top-1/2 h-px w-full -rotate-45 bg-red-500" />}
             </div>
           </button>
@@ -251,10 +276,11 @@ export function ColorPanel() {
         <div className="ml-auto flex items-center gap-1 text-[10px] text-ink-400">editing <b className="text-ink-100">{isFill ? "fill" : "stroke"}</b></div>
       </div>
       <div className="flex gap-1">
-        {(isFill ? (["none", "solid", "linear", "radial"] as const) : (["none", "solid"] as const)).map((k) => (
+        {(isFill ? (["none", "solid", "linear", "radial", "pattern"] as const) : (["none", "solid"] as const)).map((k) => (
           <Btn key={k} variant="ghost" active={kind === k} className="flex-1 capitalize" onClick={() => {
             if (k === "none") apply(null);
-            else if (k === "solid") apply(value && typeof value === "object" ? value.stops[0].c : typeof value === "string" ? value : "#4f80ff");
+            else if (k === "solid") apply(isPatternFill(value) ? value.color : value && typeof value === "object" ? value.stops[0].c : typeof value === "string" ? value : "#4f80ff");
+            else if (k === "pattern") apply(mkPattern(isPatternFill(value) ? value : null, typeof value === "string" ? value : "#4f80ff"));
             else apply(mkGrad(k));
           }}>{k}</Btn>
         ))}
@@ -262,6 +288,55 @@ export function ColorPanel() {
       {kind === "solid" && <ColorPicker value={value as string} onChange={apply} />}
       <RecentColors onPick={apply} />
       {(kind === "linear" || kind === "radial") && <GradientEditor g={value as Gradient} onChange={apply} />}
+      {kind === "pattern" && isPatternFill(value) && (
+        <div className="space-y-2 rounded-lg bg-ink-850 p-2">
+          <div className="flex items-center gap-2">
+            <span className="w-12 text-[10px] uppercase tracking-wide text-ink-400">Motif</span>
+            <Select
+              value={value.pattern}
+              onChange={(v) => apply({ ...value, pattern: v as PatternFill["pattern"] })}
+              options={[
+                { v: "stripes", l: "Stripes" }, { v: "checker", l: "Checker" }, { v: "dots", l: "Dots" },
+                { v: "grid", l: "Grid" }, { v: "zigzag", l: "Zigzag" }, { v: "bitmap", l: "Bitmap (library)" },
+              ]}
+            />
+          </div>
+          {value.pattern === "bitmap" ? (
+            <div className="space-y-1">
+              <span className="text-[10px] uppercase tracking-wide text-ink-400">Bitmap tile</span>
+              <div className="flex flex-wrap gap-1">
+                {getState().doc.media && Object.entries(getState().doc.media)
+                  .filter(([, m]) => m.type === "image")
+                  .slice(0, 12)
+                  .map(([id, m]) => (
+                    <button
+                      key={id}
+                      title={m.name}
+                      onClick={() => apply({ ...value, assetId: id })}
+                      className={cx("h-8 w-8 overflow-hidden rounded border", value.assetId === id ? "border-accent" : "border-ink-600 hover:border-ink-300")}
+                    >
+                      <img src={getImageData(id) ?? ""} alt={m.name} className="h-full w-full object-cover" />
+                    </button>
+                  ))}
+                {Object.values(getState().doc.media ?? {}).filter((m) => m.type === "image").length === 0 && (
+                  <span className="text-[10px] text-ink-500">Import an image to use as a pattern tile.</span>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <span className="w-12 text-[10px] uppercase tracking-wide text-ink-400">Ink</span>
+              <ColorField value={value.color} onChange={(c) => apply({ ...value, color: c })} />
+              <span className="text-[10px] uppercase tracking-wide text-ink-400">Base</span>
+              <ColorField value={value.bg} alpha onChange={(c) => apply({ ...value, bg: c })} />
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            <NumField className="w-[92px]" label="Size" suffix="×" value={value.scale} min={0.25} max={8} step={0.25} onChange={(v) => apply({ ...value, scale: v })} />
+            <NumField className="w-[92px]" label="Angle" suffix="°" value={value.angle} min={-180} max={180} decimals={0} onChange={(v) => apply({ ...value, angle: v })} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,7 +1,6 @@
 import type {
   BaseObj, BitmapObj, Bone, CameraState, Doc, DocMeta, Keyframe, Layer, LayerType, Obj, OvalObj, PathNode, PathObj, RectObj, StarObj,
-  SymbolType, SymObj, Sym, TextObj, Tween, TweenKind,
-} from "./types";
+  SymbolType, SymObj, Sym, TextObj, Tween, TweenKind, PatternFill } from "./types";
 
 let counter = 0;
 export function uid(prefix = "o"): string {
@@ -203,4 +202,17 @@ export function demoDoc(): Doc {
 
   doc.layers = [tl, sp, ball, sh, bg];
   return doc;
+}
+
+/** Tiling fill factory (used by the colour panel and the library "use as pattern" action). */
+export function mkPatternFill(o: Partial<PatternFill> = {}): PatternFill {
+  return {
+    type: "pattern",
+    pattern: "stripes",
+    color: "#1b1d29",
+    bg: "#ffffff",
+    scale: 1,
+    angle: 0,
+    ...o,
+  };
 }

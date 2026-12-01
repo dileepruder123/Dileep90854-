@@ -67,8 +67,115 @@ export const RUNTIME_JS = String.raw`(function () {
     return g;
   }
 
+  var patTiles = {}, patImgs = {};
+
+  function motifTile(pp) {
+    var key = [pp.kind, pp.color, pp.bg, pp.size, pp.angle, pp.src || ""].join("|");
+    var hit = patTiles[key];
+    if (hit) return hit;
+    if (pp.kind === "bitmap" && !patImgs[pp.src]) {
+      var im = new Image();
+      im.onload = function () { draw(); };
+      im.src = pp.src;
+      patImgs[pp.src] = im;
+    }
+    var size = pp.size || 16;
+    var c = document.createElement("canvas");
+    c.width = c.height = size;
+    var g = c.getContext("2d");
+    if (pp.bg && pp.bg !== "transparent" && pp.bg !== "#00000000") {
+      g.fillStyle = pp.bg;
+      g.fillRect(0, 0, size, size);
+    }
+    g.fillStyle = pp.color;
+    g.strokeStyle = pp.color;
+    var q = size / 4, d;
+    if (pp.kind === "bitmap") {
+      var src = patImgs[pp.src];
+      if (src && src.complete && src.naturalWidth) g.drawImage(src, 0, 0, size, size);
+    } else if (pp.kind === "checker") {
+      g.fillRect(0, 0, q * 2, q * 2);
+      g.fillRect(q * 2, q * 2, q * 2, q * 2);
+    } else if (pp.kind === "stripes") {
+      g.lineWidth = q;
+      for (d = -size; d < size * 2; d += q * 2) {
+        g.beginPath(); g.moveTo(d, 0); g.lineTo(d + size, size); g.stroke();
+      }
+    } else if (pp.kind === "dots") {
+      g.beginPath();
+      g.arc(q, q, q * 0.8, 0, Math.PI * 2);
+      g.arc(q * 3, q * 3, q * 0.8, 0, Math.PI * 2);
+      g.fill();
+    } else if (pp.kind === "grid") {
+      g.lineWidth = Math.max(1, q / 3);
+      g.strokeRect(0.5, 0.5, size - 1, size - 1);
+    } else if (pp.kind === "zigzag") {
+      g.lineWidth = Math.max(1, q / 2);
+      g.beginPath();
+      for (var z = 0; z <= 4; z++) {
+        var zx = (z * size) / 4, zy = z % 2 ? size : size / 2;
+        if (z === 0) g.moveTo(zx, zy); else g.lineTo(zx, zy);
+      }
+      g.stroke();
+    }
+    patTiles[key] = c;
+    return c;
+  }
+
+  function rampTile(gp, len) {
+    var reflect = gp.spread === "reflect";
+    var W = 256;
+    var tile = document.createElement("canvas");
+    tile.width = reflect ? W * 2 : W;
+    tile.height = 8;
+    var t = tile.getContext("2d");
+    var ramp = t.createLinearGradient(0, 0, W, 0);
+    for (var i = 0; i < gp.stops.length; i++) ramp.addColorStop(Math.max(0, Math.min(1, gp.stops[i].o)), gp.stops[i].c);
+    t.fillStyle = ramp;
+    t.fillRect(0, 0, W, 8);
+    if (reflect) {
+      t.save(); t.translate(W * 2, 0); t.scale(-1, 1);
+      t.fillStyle = ramp; t.fillRect(0, 0, W, 8); t.restore();
+    }
+    var pat = ctx.createPattern(tile, "repeat");
+    if (!pat || !pat.setTransform) return null;
+    var periods = reflect ? 2 : 1;
+    var m = new DOMMatrix();
+    m.translateSelf((gp.x || 0) - Math.cos((gp.angle || 0) * Math.PI / 180) * len, gp.y || 0 - Math.sin((gp.angle || 0) * Math.PI / 180) * len);
+    m.rotateSelf(gp.angle || 0);
+    m.scaleSelf((periods * len * 2) / tile.width, 1);
+    pat.setTransform(m);
+    return pat;
+  }
+
+  function gradient(p) {
+    if (p.type === "linear" && p.spread && p.spread !== "pad") {
+      var lp = rampTile(p, p.r || 1);
+      if (lp) return lp;
+    }
+    var a = ((p.angle || 0) * Math.PI) / 180, g;
+    if (p.type === "linear") {
+      g = ctx.createLinearGradient(p.x - Math.cos(a) * p.r, p.y - Math.sin(a) * p.r, p.x + Math.cos(a) * p.r, p.y + Math.sin(a) * p.r);
+    } else {
+      var fx = p.x + (p.fx || 0) * p.r, fy = p.y + (p.fy || 0) * p.r;
+      g = ctx.createRadialGradient(fx, fy, 0, p.x, p.y, p.r || 1);
+    }
+    for (var i = 0; i < p.stops.length; i++) g.addColorStop(Math.max(0, Math.min(1, p.stops[i].o)), p.stops[i].c);
+    return g;
+  }
+
   function paint(p) {
     if (!p) return null;
+    if (p.p) {
+      var tile = motifTile(p.p);
+      var pat = ctx.createPattern(tile, "repeat");
+      if (pat && p.p.angle && pat.setTransform) {
+        var m = new DOMMatrix();
+        m.rotateSelf(p.p.angle);
+        pat.setTransform(m);
+      }
+      return pat || p.p.color;
+    }
     return p.g ? gradient(p.g) : p.c;
   }
 

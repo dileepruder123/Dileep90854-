@@ -1,4 +1,5 @@
 import type { Fill, Gradient, Keyframe, Layer, Obj, PathNode, PropKey, Tween } from "../model/types";
+import { isGradientFill } from "../model/types";
 import { mkKeyframe, uid } from "../model/factory";
 import { applyEase, cubicBezier } from "./easing";
 import { isColor, lerpColor } from "./color";
@@ -110,11 +111,15 @@ function lerpNodes(a: PathNode[], b: PathNode[], t: number, hints?: [number, num
 }
 function lerpFill(a: Fill, b: Fill, t: number): Fill {
   if (typeof a === "string" && typeof b === "string") return lerpColor(a, b, t);
-  if (a && b && typeof a === "object" && typeof b === "object") {
+  if (isGradientFill(a) && isGradientFill(b)) {
+    // Shape tweens interpolate gradient ramps stop by stop; patterns and mixed
+    // fill kinds swap at the midpoint instead of pretending to interpolate.
     if (a.stops.length !== b.stops.length || a.type !== b.type) return t < 0.5 ? a : b;
     const g: Gradient = {
       type: a.type,
       angle: a.angle + (b.angle - a.angle) * t,
+      spread: a.spread,
+      gx: a.gx, gy: a.gy, gr: a.gr, fx: a.fx, fy: a.fy,
       stops: a.stops.map((s, i) => ({ o: s.o + (b.stops[i].o - s.o) * t, c: lerpColor(s.c, b.stops[i].c, t) })),
     };
     return g;

@@ -1,7 +1,9 @@
 import type { Doc, Fill, Layer, Obj, OvalObj, PathNode, StrokeStyle } from "../model/types";
 import { renderFrameToCanvas, buildItems, symbolFrame, filterString, BLEND_MAP } from "../engine/render";
 import { resolveLayer, timelineLength } from "../engine/timeline";
-import { localBounds, objMatrix, shapeToNodes, mul, IDENT, fontString, textLayout, type Mat, type Rect } from "../engine/geometry";
+import { localBounds, objMatrix, shapeToNodes, mul, IDENT, fontString, taperOutline, textLayout, type Mat, type Rect } from "../engine/geometry";
+import { isPatternFill } from "../model/types";
+import type { PatternFill } from "../model/types";
 import { RUNTIME_JS } from "./runtime";
 import { cameraAt, cameraAnimated } from "../engine/camera";
 import { cameraMatrix as cameraMatrixFor } from "../engine/render";
@@ -258,12 +260,53 @@ export function frameToSVG(doc: Doc, frame: number): string {
   let n = 0;
   const nid = (p: string) => `${p}${++n}`;
 
+  const patternDef = (f: PatternFill, attr: "fill" | "stroke"): string => {
+    const id = nid("p");
+    const size = Math.max(4, Math.round(16 * Math.max(0.2, f.scale || 1)));
+    const [cr, cg, cb] = parseColor(f.color);
+    const [br, bgc, bb, ba] = parseColor(f.bg);
+    let motif = "";
+    const q = size / 4;
+    switch (f.pattern) {
+      case "bitmap": {
+        const data = f.assetId ? getImageData(f.assetId) : null;
+        if (data) motif = `<image href="${data}" x="0" y="0" width="${size}" height="${size}" preserveAspectRatio="none"/>`;
+        break;
+      }
+      case "checker":
+        motif = `<rect x="0" y="0" width="${num(q * 2)}" height="${num(q * 2)}" fill="rgb(${cr},${cg},${cb})"/><rect x="${num(q * 2)}" y="${num(q * 2)}" width="${num(q * 2)}" height="${num(q * 2)}" fill="rgb(${cr},${cg},${cb})"/>`;
+        break;
+      case "stripes":
+        motif = `<g stroke="rgb(${cr},${cg},${cb})" stroke-width="${num(q)}"><path d="M${num(-q)} 0L${num(size - q)} ${num(size)}M${num(q)} 0L${num(size + q)} ${num(size)}"/></g>`;
+        break;
+      case "dots":
+        motif = `<g fill="rgb(${cr},${cg},${cb})"><circle cx="${num(q)}" cy="${num(q)}" r="${num(q * 0.8)}"/><circle cx="${num(q * 3)}" cy="${num(q * 3)}" r="${num(q * 0.8)}"/></g>`;
+        break;
+      case "grid":
+        motif = `<rect x="0.5" y="0.5" width="${num(size - 1)}" height="${num(size - 1)}" fill="none" stroke="rgb(${cr},${cg},${cb})" stroke-width="${num(Math.max(1, q / 3))}"/>`;
+        break;
+      case "zigzag":
+        motif = `<path d="M0 ${num(size / 2)}L${num(size / 4)} ${num(size)}L${num(size / 2)} ${num(size / 2)}L${num((size * 3) / 4)} ${num(size)}L${num(size)} ${num(size / 2)}" fill="none" stroke="rgb(${cr},${cg},${cb})" stroke-width="${num(Math.max(1, q / 2))}"/>`;
+        break;
+      default:
+        break;
+    }
+    const bgRect = ba > 0 ? `<rect x="0" y="0" width="${size}" height="${size}" fill="rgb(${br},${bgc},${bb})" fill-opacity="${num(ba)}"/>` : "";
+    defs.push(
+      `<pattern id="${id}" patternUnits="userSpaceOnUse" width="${size}" height="${size}"` +
+        (f.angle ? ` patternTransform="rotate(${num(f.angle)})"` : "") +
+        `>${bgRect}${motif}</pattern>`,
+    );
+    return `${attr}="url(#${id})"`;
+  };
+
   const paint = (f: Fill, b: Rect, attr: "fill" | "stroke"): string => {
     if (!f) return `${attr}="none"`;
     if (typeof f === "string") {
       const [r, g, bl, a] = parseColor(f);
       return `${attr}="rgb(${r},${g},${bl})"${a < 1 ? ` ${attr}-opacity="${num(a)}"` : ""}`;
     }
+    if (isPatternFill(f)) return patternDef(f, attr);
     const id = nid("g");
     const stops = [...f.stops]
       .sort((p, q) => p.o - q.o)
@@ -278,9 +321,14 @@ export function frameToSVG(doc: Doc, frame: number): string {
     if (f.type === "linear") {
       const a = (f.angle * Math.PI) / 180;
       const half = ((Math.abs(Math.cos(a)) * b.w + Math.abs(Math.sin(a)) * b.h) / 2 || 1) * gk;
-      defs.push(`<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${num(cx - Math.cos(a) * half)}" y1="${num(cy - Math.sin(a) * half)}" x2="${num(cx + Math.cos(a) * half)}" y2="${num(cy + Math.sin(a) * half)}">${stops}</linearGradient>`);
+      const spread = f.spread && f.spread !== "pad" ? ` spreadMethod="${f.spread}"` : "";
+      defs.push(`<linearGradient id="${id}" gradientUnits="userSpaceOnUse"${spread} x1="${num(cx - Math.cos(a) * half)}" y1="${num(cy - Math.sin(a) * half)}" x2="${num(cx + Math.cos(a) * half)}" y2="${num(cy + Math.sin(a) * half)}">${stops}</linearGradient>`);
     } else {
-      defs.push(`<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${num(cx)}" cy="${num(cy)}" r="${num((Math.max(b.w, b.h) / 2 || 1) * gk)}">${stops}</radialGradient>`);
+      const r = (Math.max(b.w, b.h) / 2 || 1) * gk;
+      const fx = cx + Math.max(-0.95, Math.min(0.95, f.fx ?? 0)) * r;
+      const fy = cy + Math.max(-0.95, Math.min(0.95, f.fy ?? 0)) * r;
+      const spread = f.spread && f.spread !== "pad" ? ` spreadMethod="${f.spread}"` : "";
+      defs.push(`<radialGradient id="${id}" gradientUnits="userSpaceOnUse"${spread} cx="${num(cx)}" cy="${num(cy)}" r="${num(r)}" fx="${num(fx)}" fy="${num(fy)}">${stops}</radialGradient>`);
     }
     return `${attr}="url(#${id})"`;
   };
@@ -309,13 +357,37 @@ export function frameToSVG(doc: Doc, frame: number): string {
       const { d, evenodd } = shapeD(o);
       const b = localBounds(o, doc);
       const st = o.strokeStyle;
-      const strokeAttrs = o.stroke && o.sw > 0
+      // Tapered strokes become real geometry (the same outline polygon the canvas uses).
+      const taper = st?.taper ?? "none";
+      let taperD = "";
+      if (o.stroke && o.sw > 0 && taper !== "none") {
+        const { nodes, closed } = shapeToNodes(o);
+        const poly = taperOutline(nodes, closed, o.sw, taper, st?.minWidth ?? 0.15);
+        if (poly.length > 2) taperD = polyToD(poly);
+      }
+      const strokeAttrs = o.stroke && o.sw > 0 && !taperD
         ? `${paint(o.stroke, b, "stroke")} stroke-width="${num(o.sw)}"` +
           ` stroke-linejoin="${st?.join ?? "round"}" stroke-linecap="${st?.cap ?? "round"}"` +
           (st?.join === "miter" && typeof st.miter === "number" ? ` stroke-miterlimit="${num(st.miter)}"` : "") +
           (st?.dash && st.dash.length ? ` stroke-dasharray="${st.dash.map(num).join(" ")}"` : "")
         : "";
-      inner = `<path d="${d}" ${paint(o.fill, b, "fill")} ${evenodd ? 'fill-rule="evenodd"' : ""} ${strokeAttrs}/>`;
+      const taperPart = taperD ? `<path d="${taperD}" ${paint(o.stroke, b, "fill")}/>` : "";
+      const align = st?.align ?? "center";
+      const body = `<path d="${d}" ${paint(o.fill, b, "fill")} ${evenodd ? 'fill-rule="evenodd"' : ""} ${strokeAttrs}/>${taperPart}`;
+      if (align !== "center" && !taperD && o.stroke && o.sw > 0) {
+        // Inside/outside alignment: clip the doubled stroke at the object outline.
+        const cid = nid("c");
+        const b2 = localBounds(o, doc);
+        if (align === "inside") {
+          defs.push(`<clipPath id="${cid}"><path d="${d}" ${evenodd ? 'fill-rule="evenodd"' : ""}/></clipPath>`);
+        } else {
+          const r = `M${num(b2.x - 10000)} ${num(b2.y - 10000)}H${num(b2.x + b2.w + 10000)}V${num(b2.y + b2.h + 10000)}H${num(b2.x - 10000)}Z`;
+          defs.push(`<clipPath id="${cid}"><path clip-rule="evenodd" d="${r}${d}"/></clipPath>`);
+        }
+        inner = `<g clip-path="url(#${cid})"><path d="${d}" ${paint(o.stroke, b, "stroke")} stroke-width="${num(o.sw * 2)}" stroke-linejoin="${st?.join ?? "round"}" stroke-linecap="${st?.cap ?? "round"}"/></g>${body}`;
+      } else {
+        inner = body;
+      }
     }
     const m = objMatrix(o);
     let attrs = `transform="matrix(${m.map(num).join(" ")})"`;
@@ -498,7 +570,15 @@ export async function exportSpriteSheet(
 // ------------------------------------------------- vector (editable) display list
 export interface VecPaint {
   c?: string;
-  g?: { type: "linear" | "radial"; x: number; y: number; r: number; angle: number; stops: { o: number; c: string }[] };
+  g?: {
+    type: "linear" | "radial"; x: number; y: number; r: number; angle: number; stops: { o: number; c: string }[];
+    spread?: "pad" | "repeat" | "reflect"; fx?: number; fy?: number;
+  };
+  /** Tiling motif; `src` (a data URL) is only stored for bitmap patterns. */
+  p?: {
+    kind: "checker" | "stripes" | "dots" | "grid" | "zigzag" | "bitmap";
+    color: string; bg: string; size: number; angle: number; src?: string;
+  };
 }
 export interface VecPrim {
   k: "path" | "text" | "img" | "group";
@@ -536,9 +616,27 @@ export interface VecFrameData {
   frameAction?: { action: string; script?: string; label?: string };
 }
 
+/** Polygon to SVG path data (used for tapered strokes and other generated outlines). */
+function polyToD(poly: [number, number][]): string {
+  if (!poly.length) return "";
+  return `M${num(poly[0][0])} ${num(poly[0][1])}` + poly.slice(1).map((p) => `L${num(p[0])} ${num(p[1])}`).join("") + "Z";
+}
+
 function vecPaint(f: Fill, b: Rect): VecPaint | null {
   if (!f) return null;
   if (typeof f === "string") return { c: f };
+  if (isPatternFill(f)) {
+    return {
+      p: {
+        kind: f.pattern,
+        color: f.color,
+        bg: f.bg,
+        size: Math.max(4, Math.round(16 * Math.max(0.2, f.scale || 1))),
+        angle: f.angle || 0,
+        src: f.pattern === "bitmap" && f.assetId ? getImageData(f.assetId) ?? undefined : undefined,
+      },
+    };
+  }
   const cx = b.x + b.w / 2 + (f.gx ?? 0) * b.w;
   const cy = b.y + b.h / 2 + (f.gy ?? 0) * b.h;
   const k = f.gr ?? 1;
@@ -546,9 +644,9 @@ function vecPaint(f: Fill, b: Rect): VecPaint | null {
   if (f.type === "linear") {
     const a = (f.angle * Math.PI) / 180;
     const half = ((Math.abs(Math.cos(a)) * b.w + Math.abs(Math.sin(a)) * b.h) / 2 || 1) * k;
-    return { g: { type: "linear", x: cx, y: cy, r: half, angle: f.angle, stops } };
+    return { g: { type: "linear", x: cx, y: cy, r: half, angle: f.angle, stops, spread: f.spread, fx: f.fx, fy: f.fy } };
   }
-  return { g: { type: "radial", x: cx, y: cy, r: (Math.max(b.w, b.h) / 2 || 1) * k, angle: 0, stops } };
+  return { g: { type: "radial", x: cx, y: cy, r: (Math.max(b.w, b.h) / 2 || 1) * k, angle: 0, stops, spread: f.spread, fx: f.fx, fy: f.fy } };
 }
 
 /**
@@ -623,13 +721,36 @@ export function flattenFrame(
     const prim: VecPrim = { k: "path", m: M, d, ev: evenodd };
     const fill = vecPaint(o.fill, b);
     if (fill) prim.fill = fill;
-    if (o.stroke && o.sw > 0) {
+    const ss = o.strokeStyle;
+    const taper = ss?.taper ?? "none";
+    const out: VecPrim[] = [];
+    if (o.stroke && o.sw > 0 && taper !== "none") {
+      // Real variable-width geometry, exactly as the canvas renderer draws it.
+      const { nodes, closed } = shapeToNodes(o);
+      const poly = taperOutline(nodes, closed, o.sw, taper, ss?.minWidth ?? 0.15);
+      if (poly.length > 2) {
+        const tp: VecPrim = { k: "path", m: M, d: polyToD(poly), fill: { c: o.stroke } };
+        out.push(tp);
+      } else if (o.stroke && o.sw > 0) {
+        prim.stroke = { c: o.stroke };
+        prim.sw = o.sw;
+        if (ss) prim.ss = ss;
+      }
+    } else if (o.stroke && o.sw > 0) {
       prim.stroke = { c: o.stroke };
       prim.sw = o.sw;
-      if (o.strokeStyle) prim.ss = o.strokeStyle;
+      if (ss) prim.ss = ss;
     }
     decorate(prim, o);
-    return [prim];
+    if ((ss?.align ?? "center") !== "center" && prim.stroke && taper === "none") {
+      // Clip the doubled stroke at the outline: group prim with a clip shape.
+      const big = `M${num(b.x - 10000)} ${num(b.y - 10000)}H${num(b.x + b.w + 10000)}V${num(b.y + b.h + 10000)}H${num(b.x - 10000)}Z`;
+      const clip = ss?.align === "inside" ? [{ d, m: IDENT, ev: evenodd }] : [{ d: big + d, m: IDENT, ev: true }];
+      const wide: VecPrim = { ...prim, sw: (prim.sw ?? 0) * 2 };
+      const group: VecPrim = { k: "group", m: IDENT, clip, items: [wide] };
+      return [...out, group];
+    }
+    return [...out, prim];
   };
 
   const decorate = (prim: VecPrim, o: Obj) => {

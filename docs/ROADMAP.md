@@ -160,6 +160,17 @@ exporters (spritesheet, editable HTML5) ──► Export modal
   saturate, hue, sepia, grayscale, inner glow/shadow approximations).
 - Remaining: genuine WebGL renderer, 3D, VR (External).
 
+## Build 7 — tiling fills, gradient spread/focal, tapered and aligned strokes
+- `PatternFill` (stripes/checker/dots/grid/zigzag/bitmap) across canvas, SVG (`<pattern>`) and
+  the vector HTML5 runtime; Pattern editor in the Colour panel.
+- `Gradient.spread` (repeat/reflect) via real ramp tiling on canvas + native `spreadMethod` in
+  SVG; radial `fx/fy` focal point.
+- `StrokeStyle.taper/minWidth` → `taperOutline()` real geometry in every renderer;
+  `StrokeStyle.align` (inside/outside) via clipping.
+- New Stroke Style section in Properties (cap/join/miter/dash/align/taper) — this UI was
+  genuinely missing before.
+- Tests 58 → 61. Report: `docs/PHASE7.md`.
+
 ## Audit — concept-by-concept status (`docs/CONCEPT_STATUS.md`)
 - 88 verifiable items across the brief's 15 areas: **61 complete (69%)**, 11 partial,
   12 missing, 4 external (MP4, XFL/FLA/SWF, PSD/AI/EPS, 3D/360 VR).

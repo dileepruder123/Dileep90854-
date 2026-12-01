@@ -1,3 +1,5 @@
+import type { Fill } from "../model/types";
+import { isPatternFill } from "../model/types";
 export type RGBA = [number, number, number, number];
 
 export function parseColor(s: string): RGBA {
@@ -51,4 +53,15 @@ export function withAlpha(s: string, a: number): string {
 export function rgbaCss(s: string, mul = 1): string {
   const [r, g, b, a] = parseColor(s);
   return `rgba(${r},${g},${b},${a * mul})`;
+}
+
+/** CSS background used to preview any Fill (solid, gradient ramp or tiling motif). */
+export function fillCss(f: Fill): string {
+  if (!f) return "transparent";
+  if (typeof f === "string") return f;
+  if (isPatternFill(f)) return f.color;
+  const stops = [...f.stops].sort((a, b) => a.o - b.o).map((s) => `${s.c} ${Math.round(s.o * 100)}%`).join(", ");
+  return f.type === "linear"
+    ? `linear-gradient(${90 - f.angle}deg, ${stops})`
+    : `radial-gradient(circle at 50% 50%, ${stops})`;
 }

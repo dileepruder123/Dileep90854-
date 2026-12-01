@@ -61,10 +61,10 @@ Status key: **Done** = works end to end (model → render → save → export).
 | RGB / HSV / alpha / HEX / picker / eyedropper / recent / swatches / palette import-export | Done | `Panels.tsx` |
 | Named colour sets | Missing | — |
 | Solid, linear, radial gradients + on-stage gradient handles, stops, centre/scale | Done | `ColorPanel`, `GradientEditor`, stage drags |
-| Bitmap fill, pattern fill, custom pattern | Missing | `Fill` is `string \| Gradient \| null` |
-| Gradient repeat modes, focal point | Missing | — |
+| Bitmap fill, pattern fill, custom pattern | Done (build 7) | `PatternFill`, `paintFor`, SVG `<pattern>`, runtime tiles |
+| Gradient repeat modes, focal point | Done (build 7, linear spread; radial pad-only) | `Gradient.spread/fx/fy` |
 | Stroke colour/width/opacity/cap/join/miter/dash | Done | `StrokeStyle`, `Properties.tsx` |
-| Variable-width strokes, stroke alignment | Missing | — |
+| Variable-width strokes, stroke alignment | Done (build 7) | `StrokeStyle.taper/align`, `taperOutline` |
 | Paint bucket (enclosed areas, gap closing sizes, sample colour) | Partial | fills closed areas; no gap-closing sizes |
 | Ink bottle (add/change stroke) | Done | `ink` tool |
 
@@ -196,7 +196,7 @@ Credentials provenance: **Missing** (the last two are partly external).
 | 4 | Rigging, IK, soft skin, asset warp, lip-sync | **Done** (build 4) |
 | 5 | Scenes, stage parameters, path tools, colour formats, area text + text on path | **Done** (build 5) |
 | 6 | Frame comments/markers/work area, onion colours, per-corner radii, text paragraph engine (+ export parity) | **Done** (build 6) |
-| 7 | Pattern/bitmap fills, brush presets library, library folders, GIF-sequence import, polygon lasso + pivot tools, relink assets | Next |
+| 7 | Tiling fills, gradient spread/focal, tapered + aligned strokes (**done**); brush presets, library folders, GIF-sequence import, polygon lasso + pivot tools, relink assets | Partly done |
 | 8 | Video layers, audio clip split UI, JSFL-style automation, batch export panel | Later (needs media/codec work) |
 | 9 | 3D transforms / WebGL renderer, 360° VR | External-dependent |
 | 10 | Performance: offscreen caches, worker rendering, large-project profiling | Later |

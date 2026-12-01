@@ -1,3 +1,5 @@
+import { fillCss } from "../engine/color";
+import { isPatternFill } from "../model/types";
 import { useRef } from "react";
 import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Link2, Link2Off, Trash2, Waypoints } from "lucide-react";
 import { useState } from "react";
@@ -11,25 +13,22 @@ import type { Fill, Obj, Tween } from "../model/types";
 import * as P from "../advanced";
 import { Btn, Check, ColorField, NumField, Row, Section, Select, Slider, cx } from "./common";
 import { SymbolThumb, symbolLength } from "./thumbs";
-
 const FONTS = [
   "Inter, system-ui, sans-serif", "Arial, Helvetica, sans-serif", "Georgia, serif", "'Times New Roman', serif",
   "'Courier New', monospace", "Verdana, sans-serif", "'Trebuchet MS', sans-serif", "Impact, sans-serif", "'Comic Sans MS', cursive",
 ];
-
 function FillChip({ fill, label, onClear }: { fill: Fill; label: string; onClear?: () => void }) {
   void onClear;
   return (
     <div className="flex items-center gap-1.5 text-[11px] text-ink-300">
       <span className="w-12 text-ink-400">{label}</span>
       <div className="checker h-5 w-12 overflow-hidden rounded border border-white/20">
-        <div className="h-full w-full" style={{ background: fill && typeof fill === "object" ? `linear-gradient(90deg, ${fill.stops.map((s) => s.c).join(",")})` : "transparent" }} />
+        <div className="h-full w-full" style={{ background: fillCss(fill) }} />
       </div>
-      <span>gradient — edit in Color panel</span>
+      <span>{isPatternFill(fill) ? "pattern" : "gradient"} — edit in Color panel</span>
     </div>
   );
 }
-
 function BezierEditor({ tw }: { tw: Tween }) {
   const bez = tw.bez ?? [0.25, 0.1, 0.25, 1];
   const W = 150;
@@ -100,7 +99,6 @@ function BezierEditor({ tw }: { tw: Tween }) {
     </svg>
   );
 }
-
 function TweenSection() {
   useStore((s) => s.doc);
   useStore((s) => s.frame);
@@ -205,7 +203,6 @@ function TweenSection() {
     </Section>
   );
 }
-
 function AudioSection() {
   useStore((s) => s.doc);
   useStore((s) => s.activeLayerId);
@@ -235,7 +232,6 @@ function AudioSection() {
     </Section>
   );
 }
-
 function ToolSection() {
   const tool = useStore((s) => s.tool);
   const hasPressure = detectPressure();
@@ -325,7 +321,6 @@ function ToolSection() {
     </Section>
   );
 }
-
 function DocSection() {
   const doc = useStore((s) => s.doc);
   return (
@@ -342,7 +337,6 @@ function DocSection() {
     </Section>
   );
 }
-
 function ObjectSections({ objs }: { objs: Obj[] }) {
   const doc = useStore((s) => s.doc);
   const [lock, setLock] = useState(true);
@@ -359,7 +353,6 @@ function ObjectSections({ objs }: { objs: Obj[] }) {
   const aabb = worldAABB(o, doc);
   void aabb;
   const title = multi ? `${objs.length} objects` : o.kind === "symbol" ? `Symbol instance · ${sym?.name ?? "?"}` : o.kind === "path" ? "Path" : o.kind[0].toUpperCase() + o.kind.slice(1);
-
   return (
     <>
       <div className="border-b border-ink-700/70 bg-ink-850 px-3 py-2 text-[11px] font-semibold text-ink-100">{title}</div>
@@ -385,7 +378,6 @@ function ObjectSections({ objs }: { objs: Obj[] }) {
           )}
         </div>
       </Section>
-
       {shape && (
         <Section title="Fill & Stroke">
           {typeof shape.fill === "object" && shape.fill ? (
@@ -397,7 +389,73 @@ function ObjectSections({ objs }: { objs: Obj[] }) {
           <NumField label="W" suffix="px · stroke width" value={shape.sw} min={0} max={200} step={0.5} onChange={(v) => A.applyStrokeWidth(v)} />
         </Section>
       )}
-
+      {!multi && shape && shape.stroke && shape.sw > 0 && (
+        <Section title="Stroke Style">
+          <Row>
+            <span className="w-12 text-[11px] text-ink-400">Align</span>
+            <Select
+              className="flex-1"
+              value={shape.strokeStyle?.align ?? "center"}
+              onChange={(v) => A.setStrokeStyle({ align: v as "center" | "inside" | "outside" })}
+              options={[{ v: "center", l: "Centre" }, { v: "inside", l: "Inside" }, { v: "outside", l: "Outside" }]}
+            />
+          </Row>
+          <Row>
+            <span className="w-12 text-[11px] text-ink-400">Taper</span>
+            <Select
+              className="flex-1"
+              value={shape.strokeStyle?.taper ?? "none"}
+              onChange={(v) => A.setStrokeStyle({ taper: v as "none" | "both" | "start" | "end", ...(v === "none" ? {} : { minWidth: shape.strokeStyle?.minWidth ?? 0.15 }) })}
+              options={[{ v: "none", l: "Uniform width" }, { v: "both", l: "Both ends" }, { v: "start", l: "Start only" }, { v: "end", l: "End only" }]}
+            />
+          </Row>
+          {shape.strokeStyle?.taper && shape.strokeStyle.taper !== "none" && (
+            <NumField
+              label="Tip"
+              suffix="× width at the tapered end"
+              value={shape.strokeStyle.minWidth ?? 0.15}
+              min={0.02}
+              max={1}
+              step={0.05}
+              onChange={(v) => A.setStrokeStyle({ minWidth: v })}
+            />
+          )}
+          <Row>
+            <span className="w-12 text-[11px] text-ink-400">Cap</span>
+            <Select
+              className="flex-1"
+              value={shape.strokeStyle?.cap ?? "round"}
+              onChange={(v) => A.setStrokeStyle({ cap: v as "butt" | "round" | "square" })}
+              options={[{ v: "round", l: "Round" }, { v: "butt", l: "Butt" }, { v: "square", l: "Square" }]}
+            />
+          </Row>
+          <Row>
+            <span className="w-12 text-[11px] text-ink-400">Join</span>
+            <Select
+              className="flex-1"
+              value={shape.strokeStyle?.join ?? "round"}
+              onChange={(v) => A.setStrokeStyle({ join: v as "miter" | "round" | "bevel" })}
+              options={[{ v: "round", l: "Round" }, { v: "miter", l: "Miter" }, { v: "bevel", l: "Bevel" }]}
+            />
+          </Row>
+          {shape.strokeStyle?.join === "miter" && (
+            <NumField label="Miter" value={shape.strokeStyle.miter ?? 10} min={1} max={40} decimals={0} onChange={(v) => A.setStrokeStyle({ miter: v })} />
+          )}
+          <Row>
+            <span className="w-12 text-[11px] text-ink-400">Dash</span>
+            <input
+              value={(shape.strokeStyle?.dash ?? []).join(" ")}
+              placeholder="e.g. 8 4"
+              onChange={(e) => {
+                const parts = e.target.value.split(/[\s,]+/).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+                A.setStrokeStyle({ dash: parts.length ? parts : undefined });
+              }}
+              className="h-6 min-w-0 flex-1 rounded border border-ink-700 bg-ink-900 px-1 font-mono text-[11px] outline-none focus:border-accent"
+            />
+          </Row>
+          <p className="text-[10px] text-ink-500">Inside/outside alignment and tapers are exported as real geometry (SVG paths / vector HTML5).</p>
+        </Section>
+      )}
       {!multi && o.kind === "rect" && (
         <Section title="Rectangle Options">
           <Row>
@@ -457,7 +515,6 @@ function ObjectSections({ objs }: { objs: Obj[] }) {
           </Row>
         </Section>
       )}
-
       {!multi && o.kind === "text" && (
         <Section title="Text">
           <textarea
@@ -525,7 +582,6 @@ function ObjectSections({ objs }: { objs: Obj[] }) {
           <Btn onClick={A.breakApart}>Break apart into letters (Ctrl+B)</Btn>
         </Section>
       )}
-
       {!multi && o.kind === "symbol" && sym && (
         <Section title="Symbol Instance">
           <Row>
@@ -573,11 +629,9 @@ function ObjectSections({ objs }: { objs: Obj[] }) {
           {sym.type !== "graphic" && <p className="text-[10px] leading-relaxed text-ink-500">{sym.type === "movieclip" ? "Movie clips play independently of the main timeline in Test Movie & exports." : "Button frames: 1 Up · 2 Over · 3 Down. Hover & click it in Test Movie."}</p>}
         </Section>
       )}
-
       {!multi && o.kind === "bitmap" && (
         <Section title="Bitmap"><span className="text-[11px] text-ink-400">{doc.media[o.assetId]?.name} · {doc.media[o.assetId]?.w}×{doc.media[o.assetId]?.h}px</span></Section>
       )}
-
       <Section title="Color Effect" defaultOpen={false}>
         <Row>
           <span className="w-12 text-[11px] text-ink-400">Alpha</span>
@@ -596,7 +650,6 @@ function ObjectSections({ objs }: { objs: Obj[] }) {
           <span className="w-9 text-right font-mono text-[10px]">{Math.round(o.tintAmt * 100)}%</span>
         </Row>
       </Section>
-
       <Section title="Filters" defaultOpen={false}>
         <NumField label="B" suffix="px · blur" value={o.blur} min={0} max={100} step={0.5} onChange={(v) => u("Blur", (ob) => (ob.blur = v))} />
         <div className="text-[10px] uppercase tracking-wider text-ink-400">Drop shadow</div>
@@ -614,14 +667,12 @@ function ObjectSections({ objs }: { objs: Obj[] }) {
     </>
   );
 }
-
 /** True when the input device can report pressure (pen/stylus). */
 function detectPressure(): boolean {
   if (typeof navigator === "undefined" || typeof window === "undefined") return false;
   const nav = navigator as Navigator & { maxTouchPoints?: number };
   return typeof PointerEvent !== "undefined" && (nav.maxTouchPoints ?? 0) > 0;
 }
-
 export default function Properties() {
   useStore((s) => s.doc);
   useStore((s) => s.selIds);

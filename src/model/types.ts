@@ -16,8 +16,33 @@ export interface Gradient {
   gx?: number; // centre offset X, -0.5..0.5 of bbox width (default 0)
   gy?: number; // centre offset Y, -0.5..0.5 of bbox height (default 0)
   gr?: number; // radius / half-length multiplier (default 1)
+  // --- v3 spread + focal point ---
+  spread?: "pad" | "repeat" | "reflect"; // how the ramp continues past the ends (default pad)
+  fx?: number; // radial focal offset X as a fraction of the radius (-1..1, default 0)
+  fy?: number; // radial focal offset Y as a fraction of the radius (-1..1, default 0)
 }
-export type Fill = string | Gradient | null;
+
+/**
+ * Procedural or bitmap tiling fills. `type: "pattern"` discriminates this from
+ * `Gradient`, so every `Fill` consumer can branch without guessing.
+ */
+export interface PatternFill {
+  type: "pattern";
+  pattern: "checker" | "stripes" | "dots" | "grid" | "zigzag" | "bitmap";
+  color: string; // ink colour of the motif
+  bg: string; // tile background (use #00000000 for transparent)
+  scale: number; // tile size in px (1 = 16px)
+  angle: number; // degrees, applied to the tile
+  assetId?: string; // bitmap motif (registered image asset)
+}
+export type Fill = string | Gradient | PatternFill | null;
+/** Gradients never carry `pattern`, so `type` is a reliable discriminator. */
+export function isPatternFill(f: Fill | undefined): f is PatternFill {
+  return !!f && typeof f === "object" && (f as PatternFill).type === "pattern";
+}
+export function isGradientFill(f: Fill | undefined): f is Gradient {
+  return !!f && typeof f === "object" && (f as PatternFill).type !== "pattern";
+}
 
 export interface PathNode {
   x: number;
@@ -111,6 +136,10 @@ export interface StrokeStyle {
   cap?: "butt" | "round" | "square";
   join?: "miter" | "round" | "bevel";
   miter?: number;
+  // --- v3 ---
+  align?: "center" | "inside" | "outside"; // closed shapes only (default center)
+  taper?: "none" | "both" | "start" | "end"; // variable width along paths (default none)
+  minWidth?: number; // width at the tapered ends, as a fraction of sw (0..1, default 0.15)
 }
 
 export interface RectObj extends BaseObj {

@@ -1,3 +1,4 @@
+import { fillCss } from "../engine/color";
 import { Brush, Circle, Eraser, Hand, Lasso, Minus, MousePointer, MousePointer2, PaintBucket, PenTool, Pencil, Pipette, Scaling, Square, Star, Type, ZoomIn, Droplet } from "lucide-react";
 import type { ReactNode } from "react";
 import * as A from "../actions";
@@ -48,7 +49,7 @@ export default function Toolbar() {
     const c = COMMANDS.find((x) => x.id === "tool." + id);
     return c ? comboFor(c, overrides) : "";
   };
-  const fillBg = fill ? (typeof fill === "string" ? fill : `linear-gradient(135deg, ${fill.stops.map((s) => s.c).join(",")})`) : "transparent";
+  const fillBg = fillCss(fill);
   return (
     <div className="flex w-[62px] shrink-0 flex-col items-center border-r border-ink-700 bg-ink-850 py-2">
       {GROUPS.map((g, gi) => (

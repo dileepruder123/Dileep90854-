@@ -1,5 +1,6 @@
-import type { BitmapObj, BlendMode, CameraState, Doc, Fill, Layer, Obj, SymObj, TextObj, WarpMesh } from "../model/types";
-import { buildPath, buildWarpedPath, fontString, localBounds, makeSampler, measureText, objMatrix, textLayout, type Rect } from "./geometry";
+import type { BitmapObj, BlendMode, CameraState, Doc, Fill, Gradient, Layer, Obj, PatternFill, SymObj, TextObj, WarpMesh } from "../model/types";
+import { buildPath, buildWarpedPath, fontString, localBounds, makeSampler, measureText, objMatrix, shapeToNodes, taperOutline, textLayout, type Rect } from "./geometry";
+import { isPatternFill } from "../model/types";
 import { resolveLayer, timelineLength } from "./timeline";
 import { rgbaCss } from "./color";
 import { getImage } from "./assets";
@@ -247,24 +248,152 @@ function drawObject(ctx: CanvasRenderingContext2D, ob: Obj, info: DrawInfo, o: R
   drawCore(ctx, ob, info, o, ob.alpha);
 }
 
-export function fillStyleFor(ctx: CanvasRenderingContext2D, f: Fill, b: Rect): string | CanvasGradient {
+export type Paint = string | CanvasGradient | CanvasPattern;
+
+/* ---------------------------------------------------------------- patterns */
+const tileCache = new Map<string, HTMLCanvasElement>();
+
+function patternTile(f: PatternFill, img: HTMLImageElement | null): HTMLCanvasElement | null {
+  const size = Math.max(4, Math.min(256, Math.round(16 * Math.max(0.2, f.scale || 1))));
+  const key = [f.pattern, f.color, f.bg, size, f.assetId ?? "", img ? (img.naturalWidth || 1) : 0].join("|");
+  const hit = tileCache.get(key);
+  if (hit) return hit;
+  if (f.pattern === "bitmap" && !img) return null;
+  const c = document.createElement("canvas");
+  c.width = size;
+  c.height = size;
+  const g = c.getContext("2d");
+  if (!g) return null;
+  if (f.bg && f.bg !== "transparent" && f.bg !== "#00000000") {
+    g.fillStyle = f.bg;
+    g.fillRect(0, 0, size, size);
+  }
+  g.fillStyle = f.color;
+  g.strokeStyle = f.color;
+  const q = size / 4;
+  switch (f.pattern) {
+    case "bitmap":
+      if (img) g.drawImage(img, 0, 0, size, size);
+      break;
+    case "checker":
+      g.fillRect(0, 0, q * 2, q * 2);
+      g.fillRect(q * 2, q * 2, q * 2, q * 2);
+      break;
+    case "stripes":
+      g.lineWidth = q;
+      for (let d = -size; d < size * 2; d += q * 2) {
+        g.beginPath();
+        g.moveTo(d, 0);
+        g.lineTo(d + size, size);
+        g.stroke();
+      }
+      break;
+    case "dots":
+      g.beginPath();
+      g.arc(q, q, q * 0.8, 0, Math.PI * 2);
+      g.arc(q * 3, q * 3, q * 0.8, 0, Math.PI * 2);
+      g.fill();
+      break;
+    case "grid":
+      g.lineWidth = Math.max(1, q / 3);
+      g.strokeRect(0.5, 0.5, size - 1, size - 1);
+      break;
+    case "zigzag":
+      g.lineWidth = Math.max(1, q / 2);
+      g.beginPath();
+      for (let i = 0; i <= 4; i++) {
+        const x = (i * size) / 4;
+        const y = i % 2 ? size : size / 2;
+        if (i === 0) g.moveTo(x, y);
+        else g.lineTo(x, y);
+      }
+      g.stroke();
+      break;
+    default:
+      break;
+  }
+  tileCache.set(key, c);
+  return c;
+}
+
+/** Build a pattern that repeats (or mirrors) a gradient ramp along the gradient axis. */
+function rampPattern(ctx: CanvasRenderingContext2D, f: Gradient, b: Rect, len: number, angle: number): CanvasPattern | null {
+  const reflect = f.spread === "reflect";
+  const W = 256;
+  const tile = document.createElement("canvas");
+  tile.width = reflect ? W * 2 : W;
+  tile.height = 8;
+  const g = tile.getContext("2d");
+  if (!g) return null;
+  const stops = [...f.stops].sort((p, q) => p.o - q.o);
+  const ramp = g.createLinearGradient(0, 0, W, 0);
+  for (const st of stops) ramp.addColorStop(Math.max(0, Math.min(1, st.o)), st.c);
+  g.fillStyle = ramp;
+  g.fillRect(0, 0, W, 8);
+  if (reflect) {
+    g.save();
+    g.translate(W * 2, 0);
+    g.scale(-1, 1);
+    g.fillStyle = ramp;
+    g.fillRect(0, 0, W, 8);
+    g.restore();
+  }
+  const pat = ctx.createPattern(tile, "repeat");
+  if (!pat) return null;
+  const periods = reflect ? 2 : 1; // how many ramps fit in one tile
+  const scale = (periods * len) / tile.width;
+  const a = (angle * Math.PI) / 180;
+  const m = new DOMMatrix();
+  m.translateSelf(b.x + b.w / 2, b.y + b.h / 2);
+  m.rotateSelf((a * 180) / Math.PI);
+  m.scaleSelf(scale, 1);
+  m.translateSelf(-len / 2, -4);
+  pat.setTransform(m);
+  return pat;
+}
+
+export function paintFor(ctx: CanvasRenderingContext2D, f: Fill, b: Rect): Paint {
   if (!f) return "transparent";
   if (typeof f === "string") return f;
+  if (isPatternFill(f)) {
+    const tile = patternTile(f, f.assetId ? getImage(f.assetId) : null);
+    if (!tile) return f.color;
+    const pat = ctx.createPattern(tile, "repeat");
+    if (!pat) return f.color;
+    if (f.angle) {
+      const m = new DOMMatrix();
+      m.rotateSelf(f.angle);
+      pat.setTransform(m);
+    }
+    return pat;
+  }
   const cx = b.x + b.w / 2 + (f.gx ?? 0) * b.w;
   const cy = b.y + b.h / 2 + (f.gy ?? 0) * b.h;
   const k = f.gr ?? 1;
-  let g: CanvasGradient;
+  const angle = f.angle;
   if (f.type === "linear") {
-    const a = (f.angle * Math.PI) / 180;
+    const a = (angle * Math.PI) / 180;
     const half = ((Math.abs(Math.cos(a)) * b.w + Math.abs(Math.sin(a)) * b.h) / 2 || 1) * k;
-    g = ctx.createLinearGradient(cx - Math.cos(a) * half, cy - Math.sin(a) * half, cx + Math.cos(a) * half, cy + Math.sin(a) * half);
-  } else {
-    g = ctx.createRadialGradient(cx, cy, 0, cx, cy, (Math.max(b.w, b.h) / 2 || 1) * k);
+    if (f.spread && f.spread !== "pad") {
+      const pat = rampPattern(ctx, f, b, half * 2, angle);
+      if (pat) return pat;
+    }
+    const g = ctx.createLinearGradient(cx - Math.cos(a) * half, cy - Math.sin(a) * half, cx + Math.cos(a) * half, cy + Math.sin(a) * half);
+    const stops = [...f.stops].sort((p, q) => p.o - q.o);
+    for (const s of stops) g.addColorStop(Math.max(0, Math.min(1, s.o)), s.c);
+    return g;
   }
+  const r = (Math.max(b.w, b.h) / 2 || 1) * k;
+  const fx = Math.max(-0.95, Math.min(0.95, f.fx ?? 0));
+  const fy = Math.max(-0.95, Math.min(0.95, f.fy ?? 0));
+  const g = ctx.createRadialGradient(cx + fx * r, cy + fy * r, 0, cx, cy, r);
   const stops = [...f.stops].sort((p, q) => p.o - q.o);
   for (const s of stops) g.addColorStop(Math.max(0, Math.min(1, s.o)), s.c);
   return g;
 }
+
+/** Back-compat alias: gradients + patterns + solid colours all resolve through `paintFor`. */
+export const fillStyleFor = paintFor;
 
 /**
  * Draw a bitmap through its warp mesh: every grid cell is clipped to its
@@ -419,12 +548,49 @@ function drawCore(ctx: CanvasRenderingContext2D, ob: Obj, info: DrawInfo, o: Ren
         ctx.fill(path, ob.kind === "path" && ob.holes?.length ? "evenodd" : "nonzero");
       }
       if (ob.stroke && ob.sw > 0) {
-        ctx.lineWidth = ob.sw;
         ctx.strokeStyle = ob.stroke;
         const ss = ob.strokeStyle;
         ctx.lineJoin = ss?.join ?? "round";
         ctx.lineCap = ss?.cap ?? "round";
         if (ss?.miter) ctx.miterLimit = ss.miter;
+        const taper = ss?.taper ?? "none";
+        if (taper !== "none" && (ob.kind === "path" || ob.kind === "rect" || ob.kind === "oval" || ob.kind === "star")) {
+          // Variable width: build the outline polygon and fill it, so the taper is
+          // real geometry (the exporters emit the same polygon).
+          const { nodes, closed } = shapeToNodes(ob);
+          const poly = taperOutline(nodes, closed, ob.sw, taper, ss?.minWidth ?? 0.15);
+          if (poly.length > 2) {
+            const p = new Path2D();
+            p.moveTo(poly[0][0], poly[0][1]);
+            for (let i = 1; i < poly.length; i++) p.lineTo(poly[i][0], poly[i][1]);
+            p.closePath();
+            ctx.fillStyle = ob.stroke;
+            ctx.fill(p);
+            ctx.setLineDash([]);
+            break;
+          }
+        }
+        const align = ss?.align ?? "center";
+        if (align !== "center") {
+          // Inside/outside alignment: half the stroke is clipped away, so draw double width.
+          const b = localBounds(ob, o.doc);
+          const big = new Path2D();
+          big.rect(b.x - 10000, b.y - 10000, b.w + 20000, b.h + 20000);
+          ctx.save();
+          if (align === "inside") {
+            ctx.clip(path);
+          } else {
+            big.addPath(path);
+            ctx.clip(big, "evenodd");
+          }
+          ctx.lineWidth = ob.sw * 2;
+          if (ss?.dash?.length) ctx.setLineDash(ss.dash);
+          ctx.stroke(path);
+          ctx.restore();
+          ctx.setLineDash([]);
+          break;
+        }
+        ctx.lineWidth = ob.sw;
         if (ss?.dash?.length) ctx.setLineDash(ss.dash);
         ctx.stroke(path);
         ctx.setLineDash([]);
