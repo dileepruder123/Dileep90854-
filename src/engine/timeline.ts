@@ -412,3 +412,15 @@ export function createTween(l: Layer, f: number, tw: Tween): boolean {
 export function frameSpan(k: Keyframe) {
   return [k.start, k.start + k.len - 1] as const;
 }
+
+/** Playback window: the document work area bounds main-timeline playback, symbols use their own length. */
+export function playRange(
+  workArea: { start: number; end: number } | null | undefined,
+  inSymbol: boolean,
+  len: number,
+): { start: number; len: number } {
+  if (!workArea || inSymbol) return { start: 0, len: Math.max(1, len) };
+  const start = Math.max(0, Math.round(workArea.start));
+  const end = Math.max(start, Math.round(workArea.end));
+  return { start, len: Math.max(start + 1, end + 1) };
+}

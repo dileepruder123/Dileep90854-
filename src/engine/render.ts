@@ -1,5 +1,5 @@
 import type { BitmapObj, BlendMode, CameraState, Doc, Fill, Layer, Obj, SymObj, TextObj, WarpMesh } from "../model/types";
-import { buildPath, buildWarpedPath, fontString, localBounds, makeSampler, measureText, objMatrix, type Rect } from "./geometry";
+import { buildPath, buildWarpedPath, fontString, localBounds, makeSampler, measureText, objMatrix, textLayout, type Rect } from "./geometry";
 import { resolveLayer, timelineLength } from "./timeline";
 import { rgbaCss } from "./color";
 import { getImage } from "./assets";
@@ -371,19 +371,20 @@ function drawCore(ctx: CanvasRenderingContext2D, ob: Obj, info: DrawInfo, o: Ren
       ctx.textAlign = ob.align;
       ctx.fillStyle = ob.color;
       (ctx as unknown as { letterSpacing: string }).letterSpacing = ob.ls + "px";
-      const x = ob.align === "left" ? -mt.w / 2 : ob.align === "center" ? 0 : mt.w / 2;
-      const valign = ob.valign ?? "top";
-      const yOff = valign === "middle" ? -mt.h / 2 + (mt.h - ob.size * ob.lh) / 2 : valign === "bottom" ? -mt.h / 2 + (mt.h - ob.size * ob.lh) : -mt.h / 2;
-      mt.lines.forEach((ln, i) => {
-        const yy = yOff + i * ob.size * ob.lh;
-        ctx.fillText(ln, x, yy);
+      const L = textLayout(ob);
+      (ctx as { direction?: string }).direction = ob.dir ?? "ltr";
+      L.lines.forEach((ln, i) => {
+        const lx = L.xs[i];
+        const yy = L.ys[i];
+        ctx.fillText(ln, lx, yy);
         if (ob.underline || ob.strike) {
           const wLine = ctx.measureText(ln).width;
-          const lx = ob.align === "left" ? x : ob.align === "center" ? x - wLine / 2 : x - wLine;
-          ctx.fillRect(lx, yy + (ob.strike ? ob.size * 0.45 : ob.size * 0.95), wLine, Math.max(1, ob.size * 0.06));
+          const base = ob.align === "left" ? lx : ob.align === "center" ? lx - wLine / 2 : lx - wLine;
+          ctx.fillRect(base, yy + (ob.strike ? ob.size * 0.45 : ob.size * 0.95), wLine, Math.max(1, ob.size * 0.06));
         }
       });
       (ctx as unknown as { letterSpacing: string }).letterSpacing = "0px";
+      (ctx as { direction?: string }).direction = "ltr";
       break;
     }
     case "bitmap": {
@@ -459,7 +460,7 @@ function drawSymbol(ctx: CanvasRenderingContext2D, ob: SymObj, info: DrawInfo, o
 // ---------------------------------------------------------- onion skin
 export function renderOnion(
   ctx: CanvasRenderingContext2D, layers: Layer[], frame: number,
-  on: { before: number; after: number; outline: boolean }, o: RenderOpts,
+  on: { before: number; after: number; outline: boolean; colorBefore?: string; colorAfter?: string; opacity?: number }, o: RenderOpts,
 ) {
   const len = timelineLength(layers);
   for (const dir of [-1, 1]) {
@@ -467,8 +468,9 @@ export function renderOnion(
     for (let i = n; i >= 1; i--) {
       const f = frame + dir * i;
       if (f < 0 || f >= len) continue;
-      const alpha = 0.6 * (1 - (i - 1) / (n + 0.5));
-      const color = dir < 0 ? "#3b82f6" : "#22c55e";
+      const base = Math.max(0.05, Math.min(1, on.opacity ?? 0.6));
+      const alpha = base * (1 - (i - 1) / (n + 0.5));
+      const color = dir < 0 ? on.colorBefore ?? "#3b82f6" : on.colorAfter ?? "#22c55e";
       if (on.outline) {
         ctx.save();
         ctx.globalAlpha = Math.min(1, alpha + 0.25);

@@ -4,9 +4,10 @@ import {
   Repeat, Ghost, Music, Layers, Flag, Volume2, VolumeX, ShieldBan, Spline,
 } from "lucide-react";
 import * as A from "../actions";
-import { activeLayer, curLayers, getState, set, useStore } from "../store";
+import * as P from "../advanced";
+import { activeLayer, beginGesture, curLayers, endGesture, getState, set, useStore } from "../store";
 import { togglePlay } from "../commands";
-import { timelineLength } from "../engine/timeline";
+import { keyAt, timelineLength } from "../engine/timeline";
 import { getSound, PEAK_RES, onAssetChange } from "../engine/assets";
 import type { AudioClip, Keyframe, Layer, LayerType } from "../model/types";
 import { Btn, IconBtn, NumField, cx, openContextMenu } from "./common";
@@ -14,6 +15,7 @@ import { Btn, IconBtn, NumField, cx, openContextMenu } from "./common";
 const LAYER_W = 224;
 const ROW = 24;
 const HEAD = 24;
+const FRAME_MARKERS = ["#ff5f56", "#ffbd2e", "#27c93f", "#4b9bff", "#b06bff"];
 
 function LayerIcon({ l }: { l: Layer }) {
   const c = "shrink-0 text-ink-400";
@@ -74,6 +76,7 @@ export default function Timeline() {
   const scroller = useRef<HTMLDivElement>(null);
   const framesArea = useRef<HTMLDivElement>(null);
   const dragRef = useRef<null | { mode: "cells" | "scrub"; startL: number; startF: number }>(null);
+  const waDrag = useRef<null | { mode: "start" | "end" | "move"; f0: number; f1: number; grab: number }>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
 
@@ -90,6 +93,37 @@ export default function Timeline() {
     const f = Math.max(0, Math.floor((clientX - r.left) / fw));
     const li = Math.max(0, Math.min(layers.length - 1, Math.floor((clientY - r.top) / ROW)));
     return { f, li };
+  };
+
+  const wa = doc.workArea ?? null;
+  const waStart = wa ? Math.max(0, Math.round(wa.start)) : 0;
+  const waEnd = wa ? Math.max(waStart, Math.round(wa.end)) : 0;
+
+  const startWaDrag = (e: React.PointerEvent, mode: "start" | "end" | "move") => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const { f } = pos(e.clientX, e.clientY);
+    if (!wa) P.setWorkArea(f, f);
+    waDrag.current = { mode, f0: wa ? waStart : f, f1: wa ? waEnd : f, grab: f };
+    const move = (ev: PointerEvent) => {
+      const d = waDrag.current;
+      if (!d) return;
+      const nf = pos(ev.clientX, ev.clientY).f;
+      if (d.mode === "start") P.setWorkArea(Math.min(nf, d.f1), d.f1);
+      else if (d.mode === "end") P.setWorkArea(d.f0, Math.max(nf, d.f0));
+      else {
+        const delta = nf - d.grab;
+        const first = Math.max(0, d.f0 + delta);
+        P.setWorkArea(first, first + (d.f1 - d.f0));
+      }
+    };
+    const up = () => {
+      waDrag.current = null;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
   };
 
   const startCells = (e: React.PointerEvent) => {
@@ -164,6 +198,27 @@ export default function Timeline() {
       { sep: true },
       { label: "Convert Tween to Frame-by-Frame", onClick: A.convertTweenToFrames },
       { label: "Reverse Frames", onClick: A.reverseFrames },
+      { sep: true },
+      {
+        label: "Frame Label…",
+        onClick: () => {
+          const kf = keyAt(ls[li], f);
+          const cur = kf?.label ?? "";
+          const next = window.prompt("Frame label", cur);
+          if (next !== null) A.setFrameMeta({ label: next.trim() });
+        },
+      },
+      {
+        label: "Frame Comment…",
+        onClick: () => {
+          const kf = keyAt(ls[li], f);
+          const cur = kf?.comment ?? "";
+          const next = window.prompt("Frame comment", cur);
+          if (next !== null) A.setFrameMeta({ comment: next });
+        },
+      },
+      { label: "Set Work Area from Selection", disabled: !s.selFrames, onClick: () => s.selFrames && P.setWorkArea(s.selFrames.f0, s.selFrames.f1) },
+      { label: "Clear Work Area", disabled: !wa, onClick: P.clearWorkArea },
     ]);
   };
 
@@ -251,6 +306,33 @@ export default function Timeline() {
         <Btn variant="ghost" active={onion.outline} title="Onion skin outlines" onClick={() => set({ onion: { ...onion, outline: !onion.outline } })} className="px-1.5">Outline</Btn>
         <NumField className="w-[58px]" label="◀" value={onion.before} min={0} max={10} decimals={0} onChange={(v) => set({ onion: { ...onion, before: v } })} />
         <NumField className="w-[58px]" label="▶" value={onion.after} min={0} max={10} decimals={0} onChange={(v) => set({ onion: { ...onion, after: v } })} />
+        <label className="flex items-center gap-1" title="Colour of previous frames">
+          <span className="text-[10px] text-ink-400">◀</span>
+          <input
+            type="color"
+            value={onion.colorBefore ?? "#3b82f6"}
+            onChange={(e) => set({ onion: { ...onion, colorBefore: e.target.value } })}
+            className="h-4 w-5 cursor-pointer rounded border border-ink-700 bg-transparent"
+          />
+        </label>
+        <label className="flex items-center gap-1" title="Colour of following frames">
+          <span className="text-[10px] text-ink-400">▶</span>
+          <input
+            type="color"
+            value={onion.colorAfter ?? "#22c55e"}
+            onChange={(e) => set({ onion: { ...onion, colorAfter: e.target.value } })}
+            className="h-4 w-5 cursor-pointer rounded border border-ink-700 bg-transparent"
+          />
+        </label>
+        <NumField
+          className="w-[74px]"
+          label="Opacity"
+          value={onion.opacity ?? 0.6}
+          min={0.05}
+          max={1}
+          step={0.05}
+          onChange={(v) => set({ onion: { ...onion, opacity: v } })}
+        />
         <div className="ml-auto flex items-center gap-1">
           <IconBtn title="New layer (Ctrl+Shift+N)" onClick={() => A.addLayer("normal")}><Plus size={14} /></IconBtn>
           <IconBtn title="New audio layer" onClick={() => A.addLayer("audio")}><Music size={13} /></IconBtn>
@@ -285,6 +367,17 @@ export default function Timeline() {
               )}
               <div className="pointer-events-none absolute inset-y-0 z-[1] bg-playhead" style={{ left: frame * fw, width: fw }} />
               <div className="pointer-events-none absolute bottom-0 z-[1] h-0 w-0 border-x-[5px] border-b-[5px] border-x-transparent border-b-playhead" style={{ left: frame * fw + fw / 2 - 5, bottom: -5 }} />
+              {wa && (
+                <div
+                  className="absolute bottom-0 z-[3] h-[6px] cursor-grab bg-amber-400/70"
+                  title={`Work area: frames ${waStart + 1}–${waEnd + 1} · drag to move, edges to resize`}
+                  style={{ left: waStart * fw, width: (waEnd - waStart + 1) * fw }}
+                  onPointerDown={(e) => startWaDrag(e, "move")}
+                >
+                  <span className="absolute inset-y-0 -left-1 w-2 cursor-ew-resize rounded-l bg-amber-300" onPointerDown={(e) => startWaDrag(e, "start")} />
+                  <span className="absolute inset-y-0 -right-1 w-2 cursor-ew-resize rounded-r bg-amber-300" onPointerDown={(e) => startWaDrag(e, "end")} />
+                </div>
+              )}
               {Array.from({ length: Math.ceil(shown / 5) }, (_, i) => (
                 <span key={i} className="pointer-events-none absolute top-1 pl-1 text-[9px] text-ink-400" style={{ left: i * 5 * fw }}>
                   {i * 5 + 1}
@@ -391,6 +484,37 @@ export default function Timeline() {
         <span>{layers[layerIdx]?.name ?? "—"}</span>
         {curKf?.tween && <span className="rounded bg-ink-700 px-1.5 text-ink-200">{curKf.tween.kind === "motion" ? "Motion tween" : "Shape tween"}</span>}
         {curKf && !curKf.objs.length && layers[layerIdx]?.type !== "audio" && <span className="flex items-center gap-1"><ShieldBan size={10} /> blank keyframe</span>}
+        {curKf && cur && cur.type !== "audio" && (
+          <div className="flex items-center gap-1">
+            <input
+              value={curKf.label}
+              placeholder="label"
+              title="Frame label (used by gotoFrame actions)"
+              onFocus={() => beginGesture()}
+              onBlur={() => endGesture("Frame Label")}
+              onChange={(e) => A.setFrameMeta({ label: e.target.value })}
+              className="h-5 w-24 rounded border border-ink-700 bg-ink-900 px-1 text-[10px] outline-none focus:border-accent"
+            />
+            <input
+              value={curKf.comment ?? ""}
+              placeholder="comment"
+              title="Frame comment"
+              onFocus={() => beginGesture()}
+              onBlur={() => endGesture("Frame Comment")}
+              onChange={(e) => A.setFrameMeta({ comment: e.target.value })}
+              className="h-5 w-36 rounded border border-ink-700 bg-ink-900 px-1 text-[10px] outline-none focus:border-accent"
+            />
+            {FRAME_MARKERS.map((c) => (
+              <button
+                key={c}
+                title={`Marker ${c}`}
+                onClick={() => A.setFrameMeta({ marker: curKf.marker === c ? null : c })}
+                className={cx("h-3 w-3 rounded-full border", curKf.marker === c ? "border-white" : "border-transparent hover:border-ink-300")}
+                style={{ background: c }}
+              />
+            ))}
+          </div>
+        )}
         <span className="ml-auto">F5 frame · F6 keyframe · F7 blank keyframe · right-click for more</span>
       </div>
     </div>
@@ -411,7 +535,17 @@ function Span({ k, fw, layer }: { k: Keyframe; fw: number; layer: Layer }) {
       ? "bg-ink-750"
       : "bg-ink-500/80";
   return (
-    <div className={cx("absolute inset-y-0 border-r border-black/50", bg)} style={{ left: k.start * fw, width: k.len * fw }} title={tw && !hasNext ? "Broken tween: needs an end keyframe" : k.label || undefined}>
+    <div
+      className={cx("absolute inset-y-0 border-r border-black/50", bg)}
+      style={{ left: k.start * fw, width: k.len * fw }}
+      title={
+        tw && !hasNext
+          ? "Broken tween: needs an end keyframe"
+          : [k.label && `Label: ${k.label}`, k.comment && `Comment: ${k.comment}`, k.marker && `Marker: ${k.marker}`].filter(Boolean).join("\n") || undefined
+      }
+    >
+      {k.marker && <span className="absolute inset-y-0 left-0 w-[3px]" style={{ background: k.marker }} />}
+      {k.comment && <span className="pointer-events-none absolute bottom-0.5 right-1 text-[9px] font-bold text-sky-200/90">c</span>}
       <span
         className={cx("absolute left-[2px] top-1/2 h-2.5 w-2.5 -translate-y-1/2 rounded-full border", blank ? "border-ink-200 bg-transparent" : "border-ink-100 bg-ink-100")}
         style={{ left: Math.max(1, fw / 2 - 5) }}

@@ -95,7 +95,10 @@ export interface S {
   playing: boolean;
   loop: boolean;
   mute: boolean;
-  onion: { on: boolean; before: number; after: number; outline: boolean };
+  onion: {
+    on: boolean; before: number; after: number; outline: boolean;
+    colorBefore?: string; colorAfter?: string; opacity?: number;
+  };
   view: { zoom: number; ox: number; oy: number };
   fitTick: number;
   fitMode: "stage" | "selection";
@@ -167,7 +170,7 @@ function initial(): S {
     playing: false,
     loop: getPrefs().loopOnOpen,
     mute: getPrefs().muteOnOpen,
-    onion: { on: getPrefs().onionOn, before: 2, after: 2, outline: false },
+    onion: { on: getPrefs().onionOn, before: 2, after: 2, outline: false, colorBefore: "#3b82f6", colorAfter: "#22c55e", opacity: 0.6 },
     view: { zoom: 1, ox: 0, oy: 0 },
     fitTick: 0,
     fitMode: "stage",

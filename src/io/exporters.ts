@@ -1,7 +1,7 @@
 import type { Doc, Fill, Layer, Obj, OvalObj, PathNode, StrokeStyle } from "../model/types";
 import { renderFrameToCanvas, buildItems, symbolFrame, filterString, BLEND_MAP } from "../engine/render";
 import { resolveLayer, timelineLength } from "../engine/timeline";
-import { localBounds, measureText, objMatrix, shapeToNodes, mul, IDENT, fontString, type Mat, type Rect } from "../engine/geometry";
+import { localBounds, objMatrix, shapeToNodes, mul, IDENT, fontString, textLayout, type Mat, type Rect } from "../engine/geometry";
 import { RUNTIME_JS } from "./runtime";
 import { cameraAt, cameraAnimated } from "../engine/camera";
 import { cameraMatrix as cameraMatrixFor } from "../engine/render";
@@ -295,11 +295,10 @@ export function frameToSVG(doc: Doc, frame: number): string {
       const lf = symbolFrame(o, sym.type, len, kfStart, f, { doc, live: true, clock: frame, editor: false });
       inner = layersSVG(sym.layers, lf, depth + 1);
     } else if (o.kind === "text") {
-      const m = measureText(o);
+      const L = textLayout(o);
       const anchor = o.align === "left" ? "start" : o.align === "center" ? "middle" : "end";
-      const x = o.align === "left" ? -m.w / 2 : o.align === "center" ? 0 : m.w / 2;
-      const tspans = m.lines
-        .map((ln, i) => `<tspan x="${num(x)}" y="${num(-m.h / 2 + i * o.size * o.lh)}">${esc(ln)}</tspan>`)
+      const tspans = L.lines
+        .map((ln, i) => `<tspan x="${num(L.xs[i] ?? 0)}" y="${num(L.ys[i] ?? 0)}">${esc(ln)}</tspan>`)
         .join("");
       const [r, g, b, a] = parseColor(o.color);
       inner = `<text font-family="${esc(o.font)}" font-size="${o.size}" ${o.bold ? 'font-weight="bold"' : ""} ${o.italic ? 'font-style="italic"' : ""} letter-spacing="${o.ls}" text-anchor="${anchor}" dominant-baseline="hanging" fill="rgb(${r},${g},${b})" fill-opacity="${num(a)}">${tspans}</text>`;
@@ -518,6 +517,7 @@ export interface VecPrim {
   t?: {
     lines: string[]; x: number; y: number; font: string; color: string;
     size: number; lh: number; ls: number; align: CanvasTextAlign; ul?: boolean; st?: boolean;
+    xs?: number[]; ys?: number[]; // per-line placement (indent, paragraph spacing, margins)
   };
   src?: string;
   w?: number;
@@ -597,19 +597,15 @@ export function flattenFrame(
       return [prim];
     }
     if (o.kind === "text") {
-      const mt = measureText(o);
+      const L = textLayout(o);
       const align: CanvasTextAlign = o.align;
-      const x = o.align === "left" ? -mt.w / 2 : o.align === "center" ? 0 : mt.w / 2;
-      const valign = o.valign ?? "top";
-      const yOff = valign === "middle"
-        ? -mt.h / 2 + (mt.h - o.size * o.lh) / 2
-        : valign === "bottom" ? -mt.h / 2 + (mt.h - o.size * o.lh) : -mt.h / 2;
       const prim: VecPrim = {
         k: "text",
         m: M,
         t: {
-          lines: mt.lines, x, y: yOff, font: fontString(o), color: o.color,
+          lines: L.lines, x: L.xs[0] ?? 0, y: L.ys[0] ?? 0, font: fontString(o), color: o.color,
           size: o.size, lh: o.lh, ls: o.ls, align, ul: o.underline, st: o.strike,
+          xs: L.xs, ys: L.ys,
         },
       };
       decorate(prim, o);

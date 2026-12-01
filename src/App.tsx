@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getState, set, subscribe, useStore, isDirty, curLength, showSceneForPlayback, type Workspace } from "./store";
 import { activeScene, sceneFps } from "./engine/scenes";
+import { playRange } from "./engine/timeline";
 import { eventCombo, findCmd, importFile } from "./commands";
 import { playAudioFrom, stopAudio } from "./engine/audio";
 import { clearRecovery, pushHistory, writeRecovery } from "./io/project";
@@ -207,8 +208,13 @@ export default function App() {
       last = t;
       while (acc >= 1) {
         acc -= 1;
-        const len = curLength(s);
+        // work area restricts main-timeline playback to its range (symbols use their own length)
+        const range = playRange(s.doc.workArea, s.editStack.length > 0, curLength(s));
+        const wa = s.doc.workArea && !s.editStack.length ? s.doc.workArea : null;
+        const waStart = range.start;
+        const len = range.len;
         let nf = getState().frame + 1;
+        if (wa && getState().frame < waStart) nf = waStart;
         if (nf >= len) {
           // sequence playback walks the scene list instead of looping one scene
           const scenes = s.seqPlay && !s.editStack.length ? s.doc.scenes ?? [] : [];
@@ -218,6 +224,9 @@ export default function App() {
             showSceneForPlayback(nextScene.id);
             playAudioFrom(nextScene.layers, 0, sceneFps(s.doc, nextScene), s.mute);
             nf = 0;
+          } else if (wa && s.loop) {
+            playAudioFrom(s.doc.layers, waStart, sceneFps(s.doc, activeScene(s.doc)), s.mute);
+            nf = waStart;
           } else if (s.loop) {
             const first = s.seqPlay ? scenes[0] : undefined;
             if (first) {

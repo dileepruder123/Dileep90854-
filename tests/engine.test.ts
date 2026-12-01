@@ -4,10 +4,10 @@ import { applyRigToObjs, bonesAtFrame, chainTo, clampAngle, solveCCD, solveFK, w
 import { objMatrix, mul, decompose, shapeToNodes, nodesToPath } from "../src/engine/geometry";
 import { binarize, marchingSquares, traceImage, DEFAULT_TRACE } from "../src/engine/trace";
 import { checkSyntax, runScript } from "../src/engine/script";
-import { samplePropTrack, resolveLayer, insertKeyframe, cutRange, keyAt } from "../src/engine/timeline";
+import { samplePropTrack, resolveLayer, insertKeyframe, cutRange, keyAt, playRange } from "../src/engine/timeline";
 import { applyEase } from "../src/engine/easing";
 import type { Bone, Doc, Layer, Obj } from "../src/model/types";
-import { makeDoc, mkBone, mkLayer, mkPath, mkRect, mkTween } from "../src/model/factory";
+import { makeDoc, mkBone, mkLayer, mkPath, mkRect, mkText, mkTween } from "../src/model/factory";
 import { normalizeScenes } from "../src/model/scenes";
 
 const bone = (p: Partial<Bone>): Bone => mkBone(p);
@@ -521,4 +521,92 @@ test("text: wrapping never loses words", async () => {
   const long = wrapText("supercalifragilistic", 40, widthOf);
   assert.ok(long.length > 1, "a single long word is broken");
   assert.equal(long.join(""), "supercalifragilistic");
+});
+
+// ------------------------------------------------------------ 6: per-corner radii
+test("rect radii: uniform fallback, per-corner override and clamping", async () => {
+  const { rectRadii } = await import("../src/engine/geometry");
+  assert.deepEqual(rectRadii({ w: 100, h: 60, r: 8 }), [8, 8, 8, 8]);
+  assert.deepEqual(rectRadii({ w: 100, h: 60, r: 8, rc: [10, 0, 4, 0] }), [10, 0, 4, 0]);
+  // no corner may exceed half the shorter side
+  assert.deepEqual(rectRadii({ w: 100, h: 60, r: 500 }), [30, 30, 30, 30]);
+  assert.deepEqual(rectRadii({ w: 100, h: 60, r: 0, rc: [-5, 999, 30, 12] }), [0, 30, 30, 12]);
+});
+
+test("rect radii: each corner shapes only its own quadrant", () => {
+  const sharp = mkRect(0, 0, 100, 60, { r: 12 });
+  const corner = mkRect(0, 0, 100, 60, { r: 12, rc: [20, 0, 0, 0] });
+  const a = shapeToNodes(sharp);
+  const b = shapeToNodes(corner);
+  assert.equal(a.nodes.length, 8, "a rounded rect becomes 8 bezier anchors");
+  assert.equal(b.nodes.length, 8);
+  // top-left anchor moves in by the top-left radius only
+  assert.equal(Math.round(a.nodes[0].x), -50 + 12);
+  assert.equal(Math.round(b.nodes[0].x), -30);
+  assert.equal(Math.round(b.nodes[0].y), -30);
+  // bottom-right stays a sharp 90° corner (both anchors on the same point)
+  const br = b.nodes.filter((n) => Math.round(n.x) === 50 && Math.round(n.y) === 30);
+  assert.equal(br.length, 2, "sharp corner keeps two coincident anchors");
+  assert.ok(b.nodes.every((n) => Math.abs(n.ox) < 21 && Math.abs(n.oy) < 21), "handles follow their own radius");
+});
+
+// ------------------------------------------------------------ 6: paragraphs
+function stubCanvas() {
+  const ctx = { font: "", measureText: (t: string) => ({ width: t.length * 8 }) };
+  (globalThis as unknown as { document: unknown }).document = {
+    createElement: () => ({ getContext: () => ctx }),
+  };
+}
+
+test("text: paragraph spacing and indent are measured, not just stored", async () => {
+  stubCanvas();
+  const { measureText } = await import("../src/engine/geometry");
+  const plain = mkText(0, 0, "alpha\nbeta\ngamma", { size: 20, lh: 1 });
+  const spaced = mkText(0, 0, "alpha\nbeta\ngamma", { size: 20, lh: 1, paraSpacing: 10 });
+  const m1 = measureText(plain);
+  const m2 = measureText(spaced);
+  assert.deepEqual(m1.lines, ["alpha", "beta", "gamma"]);
+  assert.deepEqual(m1.paraOf, [0, 1, 2], "every line knows its paragraph");
+  assert.equal(Math.round(m2.h - m1.h), 20, "two gaps of 10px between three paragraphs");
+});
+
+test("text: first-line indent shrinks the wrap width and margins pad the box", async () => {
+  stubCanvas();
+  const { measureText } = await import("../src/engine/geometry");
+  const phrase = "one two three four five six";
+  const wide = measureText(mkText(0, 0, phrase, { size: 20, lh: 1, boxW: 200 }));
+  const indented = measureText(mkText(0, 0, phrase, { size: 20, lh: 1, boxW: 200, indent: 60 }));
+  assert.ok(wide.lines.length >= 2);
+  assert.ok(indented.lines[0].length < wide.lines[0].length, "the indent pushes the first line narrower");
+  const padded = measureText(mkText(0, 0, "alpha", { size: 20, lh: 1, boxW: 300, marginL: 20, marginR: 20 }));
+  assert.equal(Math.round(padded.w), 300, "margins stay inside the box width");
+  const kerned = measureText(mkText(0, 0, "alpha", { size: 20, lh: 1, kern: 4 }));
+  const tight = measureText(mkText(0, 0, "alpha", { size: 20, lh: 1 }));
+  assert.equal(Math.round(kerned.w - tight.w), 20, "kerning adds per glyph");
+});
+
+// ------------------------------------------------------------ 6: work area playback
+test("work area: playback range is bounded, clamped and ignored inside symbols", () => {
+  assert.deepEqual(playRange(null, false, 100), { start: 0, len: 100 }, "no work area plays the whole timeline");
+  assert.deepEqual(playRange({ start: 5, end: 20 }, false, 100), { start: 5, len: 21 });
+  assert.deepEqual(playRange({ start: 30, end: 10 }, false, 100), { start: 30, len: 31 }, "reversed work area never inverts");
+  assert.deepEqual(playRange({ start: -4, end: 9.6 }, false, 100), { start: 0, len: 11 }, "negative starts clamp to frame 1, fractional ends round up");
+  assert.deepEqual(playRange({ start: 5, end: 20 }, true, 40), { start: 0, len: 40 }, "symbols keep their own length");
+  assert.deepEqual(playRange({ start: 5, end: 20 }, false, 0), { start: 5, len: 21 }, "an empty layer set still plays the range");
+});
+
+// ------------------------------------------------------------ 6: shared text layout
+test("text layout: one placement per line shared by canvas and exporters", async () => {
+  stubCanvas();
+  const { textLayout } = await import("../src/engine/geometry");
+  const t = mkText(0, 0, "alpha beta gamma delta\nsecond", { size: 20, lh: 1.5, boxW: 120, marginL: 20, indent: 30, paraSpacing: 12 });
+  const L = textLayout(t);
+  assert.ok(L.lines.length >= 3, `box wraps into paragraphs, got ${L.lines.length} lines`);
+  assert.equal(L.xs[0], -L.w / 2 + 20 + 30, "left align starts at the margin plus the first-line indent");
+  assert.equal(L.xs[1], -L.w / 2 + 20, "wrapped continuation lines drop the indent");
+  const last = L.lines.length - 1;
+  assert.equal(L.xs[last], -L.w / 2 + 20 + 30, "the second paragraph is indented again");
+  assert.equal(Math.round(L.ys[last] - L.ys[last - 1]), Math.round(20 * 1.5 + 12), "paragraph spacing sits between paragraphs");
+  const centred = textLayout(mkText(0, 0, "one\ntwo", { size: 20, lh: 1, boxW: 300, align: "center", marginL: 40 }));
+  assert.equal(centred.xs[0], 0, "centred text ignores side margins");
 });

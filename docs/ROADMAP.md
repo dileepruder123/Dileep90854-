@@ -160,6 +160,19 @@ exporters (spritesheet, editable HTML5) ──► Export modal
   saturate, hue, sepia, grayscale, inner glow/shadow approximations).
 - Remaining: genuine WebGL renderer, 3D, VR (External).
 
+## Build 6 — rectangles, paragraphs, frame metadata, work area, onion skin
+- Per-corner rect radii (`RectObj.rc`, `rectRadii()`, per-corner `rrect()`/`shapeToNodes`),
+  TL/TR/BR/BL fields + Uniform reset in Properties.
+- Paragraph engine: `TextObj.paraSpacing/indent/marginL/marginR/marginT/kern/dir`,
+  paragraph-aware `measureText()` (`paraOf`), shared `textLayout()` used by the canvas
+  renderer **and** the SVG / vector-HTML5 exporters (per-line `xs`/`ys`).
+- Frame labels/comments/colour markers with timeline footer editors, menu + context-menu
+  commands and undo; marker stripes and comment badges in the timeline.
+- Real work area: draggable ruler strip, set-from-selection/clear, `playRange()` bounds
+  playback and audio.
+- Onion skin per-direction colours and opacity.
+- Tests 51 → 57. Report: `docs/PHASE6.md`.
+
 ## Phase 6 — Symbols & media (slices in this build)
 - `src/engine/trace.ts`: threshold + marching-squares Image Trace → path objects.
 - Audio clip trim/fade/pan fields (playback honours fade/pan; split/merge UI next).

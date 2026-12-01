@@ -13,6 +13,20 @@
 >
 > **Build 4:** Asset Warp meshes (vector, exported to SVG/published output), auto
 > lip-sync (waveform → viseme keyframes), soft-skin weight painting.
+>
+> **Build 5:** scene list + sequence playback, stage view parameters (pasteboard,
+> snap tolerance, units, quality, guide lock), fit-selection, outline view, grouping,
+> path join/split/simplify/smooth/straighten/optimise/spiral, HSV/RGB/HEX colour
+> picker with recent colours and palette import, oval arc/donut parameters,
+> area text and text on a path.
+>
+> **Build 6 (this one):** per-corner rectangle radii (model → geometry → renders →
+> Properties), a paragraph engine for text (paragraph spacing, first-line indent,
+> box margins, kerning, RTL direction) shared by the canvas renderer **and** the SVG
+> and vector-HTML5 exporters via `textLayout()`, frame comments/labels/colour markers
+> with timeline editors, and a real work area (draggable ruler strip, set-from-selection,
+> playback + audio bounded by `playRange()`), plus configurable onion-skin colours and
+> opacity. Verified by `npm test` (57 tests). Full report: `docs/PHASE6.md`.
 
 _Original audit follows._
 
@@ -79,7 +93,7 @@ Status key: **Complete** = works end-to-end (saved, rendered, exported).
 | Feature | Status | Evidence |
 |---|---|---|
 | Static/dynamic/input text, font/size/bold/italic/color/align/letter-spacing/line-height | Complete | `TextObj`, `Properties.tsx` |
-| Underline/strikethrough, vertical align, kerning, paragraph, area text, text-on-path | Missing → **Phase 6** | — |
+| Underline/strikethrough, vertical align, kerning, paragraph spacing/indent/margins, area text, text-on-path | Complete (build 6) | `TextObj` paragraph fields, `textLayout()` |
 | Dynamic/input advanced (instance name, max chars, password, border) | Partial | `ttype` only |
 | Font management / embedding / text-to-vector | Missing | `breakApart` covers symbol instances, not text |
 

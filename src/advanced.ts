@@ -1125,6 +1125,10 @@ export function setDocMeta(patch: Partial<DocMeta>) {
   });
 }
 
+export function clearWorkArea() {
+  mutate("Clear Work Area", (d) => { d.workArea = null; });
+}
+
 export function setWorkArea(start: number, end: number) {
   mutate("Work Area", (d) => {
     d.workArea = { start: Math.max(0, Math.min(start, end)), end: Math.max(start, end) };

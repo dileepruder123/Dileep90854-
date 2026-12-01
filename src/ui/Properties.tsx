@@ -399,7 +399,38 @@ function ObjectSections({ objs }: { objs: Obj[] }) {
       )}
 
       {!multi && o.kind === "rect" && (
-        <Section title="Rectangle Options"><NumField label="R" suffix="px · corner radius" value={o.r} min={0} max={2000} onChange={(v) => u("Corner Radius", (ob) => ob.kind === "rect" && (ob.r = v))} /></Section>
+        <Section title="Rectangle Options">
+          <Row>
+            <NumField label="R" suffix="px · corner radius" value={o.r} min={0} max={2000} onChange={(v) => u("Corner Radius", (ob) => ob.kind === "rect" && (ob.r = v))} />
+            <Btn
+              variant="ghost"
+              active={!o.rc}
+              onClick={() => u("Uniform Corners", (ob) => ob.kind === "rect" && delete ob.rc)}
+              title="Use one radius for every corner"
+            >
+              Uniform
+            </Btn>
+          </Row>
+          <Row>
+            {(["TL", "TR", "BR", "BL"] as const).map((label, i) => (
+              <NumField
+                key={label}
+                label={label}
+                value={(o.rc ?? [o.r, o.r, o.r, o.r])[i]}
+                min={0}
+                max={2000}
+                onChange={(v) =>
+                  u("Corner Radii", (ob) => {
+                    if (ob.kind !== "rect") return;
+                    const cur: [number, number, number, number] = ob.rc ? [...ob.rc] : [ob.r, ob.r, ob.r, ob.r];
+                    cur[i] = v;
+                    ob.rc = cur;
+                  })
+                }
+              />
+            ))}
+          </Row>
+        </Section>
       )}
       {!multi && o.kind === "oval" && (
         <Section title="Oval Options">
@@ -454,6 +485,17 @@ function ObjectSections({ objs }: { objs: Obj[] }) {
           <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
             <NumField label="T" title="Letter spacing" value={o.ls} step={0.5} onChange={(v) => u("Tracking", (ob) => ob.kind === "text" && (ob.ls = v))} />
             <NumField label="L" title="Line height" value={o.lh} step={0.05} min={0.5} max={4} onChange={(v) => u("Leading", (ob) => ob.kind === "text" && (ob.lh = v))} />
+            <NumField label="K" title="Kerning (extra px per glyph)" value={o.kern ?? 0} step={0.25} onChange={(v) => u("Kerning", (ob) => ob.kind === "text" && (ob.kern = v))} />
+            <NumField label="¶" title="Paragraph spacing" value={o.paraSpacing ?? 0} step={1} min={0} max={400} onChange={(v) => u("Paragraph Spacing", (ob) => ob.kind === "text" && (ob.paraSpacing = v))} />
+            <NumField label="In" title="First-line indent" value={o.indent ?? 0} step={1} min={-400} max={400} onChange={(v) => u("Indent", (ob) => ob.kind === "text" && (ob.indent = v))} />
+            <Select
+              value={o.dir ?? "ltr"}
+              onChange={(v) => u("Text Direction", (ob) => ob.kind === "text" && (ob.dir = v as "ltr" | "rtl"))}
+              options={[{ v: "ltr", l: "Left → right" }, { v: "rtl", l: "Right → left" }]}
+            />
+            <NumField label="Ml" title="Left margin inside the box" value={o.marginL ?? 0} step={1} min={0} max={400} onChange={(v) => u("Left Margin", (ob) => ob.kind === "text" && (ob.marginL = v))} />
+            <NumField label="Mr" title="Right margin" value={o.marginR ?? 0} step={1} min={0} max={400} onChange={(v) => u("Right Margin", (ob) => ob.kind === "text" && (ob.marginR = v))} />
+            <NumField label="Mt" title="Top margin" value={o.marginT ?? 0} step={1} min={0} max={400} onChange={(v) => u("Top Margin", (ob) => ob.kind === "text" && (ob.marginT = v))} />
           </div>
           <Select value={o.ttype} onChange={(v) => u("Text Type", (ob) => ob.kind === "text" && (ob.ttype = v))} options={[{ v: "static", l: "Static text" }, { v: "dynamic", l: "Dynamic text" }, { v: "input", l: "Input text" }]} className="w-full" />
           <Row>

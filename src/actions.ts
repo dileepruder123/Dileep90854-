@@ -5,7 +5,7 @@ import {
   mkBitmap, mkKeyframe, mkLayer, mkSymbol, mkSymbolInstance, mkTween, mkText, mkPath, uid,
 } from "./model/factory";
 import {
-  activeLayer, beginGesture, curLayers, endGesture, getState, mutate, mutateLayers, resolvedAll, selectedObjs,
+  activeLayer, beginGesture, ctxLayers, curLayers, endGesture, getState, mutate, mutateLayers, resolvedAll, selectedObjs,
   selectedPlaced, set, toast, undo, redo, type ToolId,
 } from "./store";
 import {
@@ -1103,6 +1103,27 @@ export function setFrame(f: number) {
   const s = getState();
   set({ frame: Math.max(0, Math.round(f)), editingText: null, selIds: s.selIds });
 }
+/** Label / comment / colour marker on the keyframe under the playhead (active layer). */
+export function setFrameMeta(patch: { label?: string; comment?: string; marker?: string | null }) {
+  const s = getState();
+  const layer = activeLayer(s);
+  if (!layer) return;
+  const r = layer.type === "audio" ? null : resolveLayer(layer, s.frame);
+  if (!r) {
+    toast("No frame under the playhead");
+    return;
+  }
+  const kfId = r.kf.id;
+  mutate(patch.label !== undefined ? "Frame Label" : patch.marker !== undefined ? "Frame Marker" : "Frame Comment", (d) => {
+    const l = ctxLayers(d, s.editStack).find((x) => x.id === layer.id);
+    const kf = l?.keys.find((k) => k.id === kfId);
+    if (!kf) return;
+    if (patch.label !== undefined) kf.label = patch.label;
+    if (patch.comment !== undefined) kf.comment = patch.comment;
+    if (patch.marker !== undefined) kf.marker = patch.marker ?? undefined;
+  });
+}
+
 export function stepFrame(d: number) {
   const s = getState();
   setFrame(Math.max(0, s.frame + d));

@@ -83,6 +83,8 @@ export default function MenuBar() {
       c("tl.motion"), c("tl.classic"), c("tl.shape"), c("tl.propKey"), c("tl.removeTween"), SEP,
       c("tl.bake"), c("tl.reverse"), SEP,
       c("tl.linearCurve"), c("tl.smoothCurve"), c("tl.autoHints"), SEP,
+      c("tl.frameLabel"), c("tl.frameComment"), c("tl.frameMarker"), SEP,
+      c("tl.workArea"), c("tl.clearWorkArea"), SEP,
       c("ins.camera"), c("ins.bone"), c("mod.spiral"),
     ],
     Modify: [

@@ -1,8 +1,9 @@
 import * as A from "./actions";
 import {
-  copyScene, curLength, downloadSceneFile, getState, importSceneFromJSON, nextScene, pasteScene, playSequence,
-  prevScene, set, toast, WORKSPACES, type ToolId,
+  activeLayer, copyScene, curLength, downloadSceneFile, getState, importSceneFromJSON, nextScene, pasteScene,
+  playSequence, prevScene, set, toast, WORKSPACES, type ToolId,
 } from "./store";
+import { keyAt } from "./engine/timeline";
 import { loadDocument } from "./store";
 import {
   backupProjectFile, parseProject, saveAsProjectFile,
@@ -89,6 +90,15 @@ async function importSceneFile(f: File) {
 function keyAllProps() {
   for (const t of P.propTracks()) P.setPropKey(t.prop);
   toast("Keyed all visible properties at the playhead.");
+}
+
+
+/** Keyframe under the playhead in the active layer (for label/comment/marker commands). */
+function currentFrameKey() {
+  const s = getState();
+  const layer = activeLayer(s);
+  if (!layer || layer.type === "audio") return null;
+  return keyAt(layer, s.frame) ?? null;
 }
 
 export const COMMANDS: Cmd[] = [
@@ -212,6 +222,31 @@ export const COMMANDS: Cmd[] = [
   { id: "tl.onion", label: "Onion Skin", cat: "Timeline", key: "Alt+O", run: () => set((s) => ({ onion: { ...s.onion, on: !s.onion.on } })) },
   { id: "tl.onionOutline", label: "Onion Skin Outlines", cat: "Timeline", run: () => set((s) => ({ onion: { ...s.onion, outline: !s.onion.outline } })) },
   { id: "tl.onionScope", label: "Onion Skin: Selected Layers Only", cat: "Timeline", run: () => set((s) => ({ onionMode: s.onionMode === "selected" ? "all" : "selected" })) },
+  { id: "tl.frameLabel", label: "Frame Label…", cat: "Timeline", run: () => {
+    const kf = currentFrameKey();
+    if (!kf) return;
+    const next = window.prompt("Frame label (used by gotoFrame / actions)", kf.label ?? "");
+    if (next !== null) A.setFrameMeta({ label: next.trim() });
+  } },
+  { id: "tl.frameComment", label: "Frame Comment…", cat: "Timeline", run: () => {
+    const kf = currentFrameKey();
+    if (!kf) return;
+    const next = window.prompt("Frame comment", kf.comment ?? "");
+    if (next !== null) A.setFrameMeta({ comment: next });
+  } },
+  { id: "tl.frameMarker", label: "Cycle Frame Marker Colour", cat: "Timeline", run: () => {
+    const kf = currentFrameKey();
+    if (!kf) return;
+    const cycle = [null, "#ff5f56", "#ffbd2e", "#27c93f", "#4b9bff", "#b06bff"];
+    const idx = cycle.indexOf(kf.marker ?? null);
+    A.setFrameMeta({ marker: cycle[(idx + 1) % cycle.length] });
+  } },
+  { id: "tl.workArea", label: "Set Work Area from Selection", cat: "Timeline", run: () => {
+    const s = getState();
+    if (s.selFrames) P.setWorkArea(s.selFrames.f0, s.selFrames.f1);
+    else toast("Select frames first");
+  } },
+  { id: "tl.clearWorkArea", label: "Clear Work Area", cat: "Timeline", run: P.clearWorkArea },
   // Control
   { id: "ctl.play", label: "Play / Pause", cat: "Control", key: "Enter", run: togglePlay },
   { id: "ctl.prev", label: "Previous Frame", cat: "Control", key: ",", run: () => A.stepFrame(-1) },

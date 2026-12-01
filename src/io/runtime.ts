@@ -128,12 +128,13 @@ export const RUNTIME_JS = String.raw`(function () {
       ctx.textAlign = t.align;
       if ("letterSpacing" in ctx) ctx.letterSpacing = (t.ls || 0) + "px";
       for (var i = 0; i < t.lines.length; i++) {
-        var y = t.y + i * t.size * t.lh;
-        ctx.fillText(t.lines[i], t.x, y);
+        var ly = t.ys && t.ys.length > i ? t.ys[i] : t.y + i * t.size * t.lh;
+        var tx = t.xs && t.xs.length > i ? t.xs[i] : t.x;
+        ctx.fillText(t.lines[i], tx, ly);
         if (t.ul || t.st) {
           var wLine = ctx.measureText(t.lines[i]).width;
-          var lx = t.align === "left" ? t.x : t.align === "center" ? t.x - wLine / 2 : t.x - wLine;
-          ctx.fillRect(lx, y + (t.st ? t.size * 0.45 : t.size * 0.95), wLine, Math.max(1, t.size * 0.06));
+          var lx = t.align === "left" ? tx : t.align === "center" ? tx - wLine / 2 : tx - wLine;
+          ctx.fillRect(lx, ly + (t.st ? t.size * 0.45 : t.size * 0.95), wLine, Math.max(1, t.size * 0.06));
         }
       }
       if ("letterSpacing" in ctx) ctx.letterSpacing = "0px";

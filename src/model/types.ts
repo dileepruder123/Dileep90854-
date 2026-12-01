@@ -115,9 +115,12 @@ export interface StrokeStyle {
 
 export interface RectObj extends BaseObj {
   kind: "rect";
+  /** Per-corner radii (top-left, top-right, bottom-right, bottom-left).
+   *  When present these override the uniform `r`. */
   w: number;
   h: number;
   r: number;
+  rc?: [number, number, number, number];
   fill: Fill;
   stroke: string | null;
   sw: number;
@@ -181,6 +184,14 @@ export interface TextObj extends BaseObj {
   pathNodes?: PathNode[]; // text-on-path: glyphs follow this outline
   pathOffset?: number; // 0..1 start offset along the path
   pathSided?: "left" | "right"; // which side of the path the text sits on
+  // --- paragraph engine (v2) ---
+  paraSpacing?: number; // extra px between paragraphs
+  indent?: number; // first-line indent in px
+  marginL?: number; // left inset inside the box
+  marginR?: number; // right inset
+  marginT?: number; // top inset
+  kern?: number; // extra tracking per glyph (px)
+  dir?: "ltr" | "rtl"; // paragraph direction
 }
 export interface SymObj extends BaseObj {
   kind: "symbol";

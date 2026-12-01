@@ -108,15 +108,60 @@ export function wrapText(text: string, maxW: number, widthOf: (s: string) => num
   return out.length ? out : [""];
 }
 
-export function measureText(t: TextObj): { w: number; h: number; lines: string[] } {
+export function measureText(t: TextObj): { w: number; h: number; lines: string[]; paraOf: number[] } {
   const c = measureCtx();
   c.font = fontString(t);
-  const widthOf = (s: string) => c.measureText(s).width + t.ls * s.length;
-  const lines = t.boxW && t.boxW > 4 ? wrapText(t.text, t.boxW, widthOf) : t.text.split("\n");
+  const inset = (t.marginL ?? 0) + (t.marginR ?? 0);
+  const avail = t.boxW && t.boxW > 4 ? Math.max(8, t.boxW - inset) : 0;
+  const widthOf = (str: string) => c.measureText(str).width + (t.ls + (t.kern ?? 0)) * str.length;
+  const lines: string[] = [];
+  const paraOf: number[] = [];
+  const paras = t.text.split("\n");
+  paras.forEach((para, i) => {
+    const indent = t.indent ?? 0;
+    const chunk = avail ? wrapText(para, Math.max(8, avail - indent), widthOf) : [para];
+    for (const ln of chunk) {
+      lines.push(ln);
+      paraOf.push(i);
+    }
+  });
   let w = 0;
   for (const l of lines) w = Math.max(w, widthOf(l));
-  const boxW = t.boxW && t.boxW > 4 ? t.boxW : 0;
-  return { w: Math.max(boxW || w, 4), h: Math.max(lines.length * t.size * t.lh, t.size), lines };
+  const boxW = avail ? avail + inset : 0;
+  const paraExtra = Math.max(0, paras.length - 1) * (t.paraSpacing ?? 0);
+  const h = Math.max(lines.length * t.size * t.lh + paraExtra + (t.marginT ?? 0), t.size);
+  return { w: Math.max(boxW || w + inset, 4), h, lines, paraOf };
+}
+
+/**
+ * Per-line baseline placement for a text object in its local space, honouring
+ * alignment, vertical alignment, box margins, first-line indent and paragraph
+ * spacing. Shared by the canvas renderer and every exporter so they agree.
+ */
+export function textLayout(o: TextObj): { w: number; h: number; lines: string[]; xs: number[]; ys: number[] } {
+  const mt = measureText(o);
+  const marginL = o.marginL ?? 0;
+  const marginR = o.marginR ?? 0;
+  const baseX = o.align === "left" ? -mt.w / 2 + marginL : o.align === "center" ? 0 : mt.w / 2 - marginR;
+  const valign = o.valign ?? "top";
+  const yOff = valign === "middle"
+    ? -mt.h / 2 + (mt.h - o.size * o.lh) / 2
+    : valign === "bottom" ? -mt.h / 2 + (mt.h - o.size * o.lh) : -mt.h / 2 + (o.marginT ?? 0);
+  const indent = o.indent ?? 0;
+  const ps = o.paraSpacing ?? 0;
+  const xs: number[] = [];
+  const ys: number[] = [];
+  let extra = 0;
+  let prev = -1;
+  mt.lines.forEach((_ln, i) => {
+    const para = mt.paraOf[i] ?? 0;
+    const first = para !== prev;
+    if (first && prev >= 0) extra += ps;
+    prev = para;
+    xs.push(baseX + (first ? indent : 0));
+    ys.push(yOff + i * o.size * o.lh + extra);
+  });
+  return { w: mt.w, h: mt.h, lines: mt.lines, xs, ys };
 }
 
 // ---------- paths ----------
@@ -259,17 +304,37 @@ export function simplify(pts: Pt[], eps: number): Pt[] {
   return pts.filter((_, i) => keep[i]);
 }
 
-function rrect(p: Path2D, x: number, y: number, w: number, h: number, r: number) {
-  r = Math.max(0, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2));
-  if (r <= 0) {
+/** Corner radii in TL, TR, BR, BL order, clamped to the rectangle. */
+export function rectRadii(o: { w: number; h: number; r: number; rc?: [number, number, number, number] }): [number, number, number, number] {
+  const hw = Math.abs(o.w) / 2;
+  const hh = Math.abs(o.h) / 2;
+  const clamp = (v: number) => Math.max(0, Math.min(v, hw, hh));
+  const rc = o.rc;
+  if (!rc) {
+    const r = clamp(o.r);
+    return [r, r, r, r];
+  }
+  return [clamp(rc[0]), clamp(rc[1]), clamp(rc[2]), clamp(rc[3])];
+}
+
+function rrect(p: Path2D, x: number, y: number, w: number, h: number, radii: number | [number, number, number, number]) {
+  const [r0, r1, r2, r3] = typeof radii === "number" ? [radii, radii, radii, radii] : radii;
+  const maxR = Math.min(Math.abs(w) / 2, Math.abs(h) / 2);
+  const R = [r0, r1, r2, r3].map((v) => Math.max(0, Math.min(v, maxR)));
+  if (R.every((v) => v <= 0)) {
     p.rect(x, y, w, h);
     return;
   }
-  p.moveTo(x + r, y);
-  p.arcTo(x + w, y, x + w, y + h, r);
-  p.arcTo(x + w, y + h, x, y + h, r);
-  p.arcTo(x, y + h, x, y, r);
-  p.arcTo(x, y, x + w, y, r);
+  // clockwise from the top edge, rounding each corner with its own radius
+  p.moveTo(x + R[0], y);
+  p.lineTo(x + w - R[1], y);
+  if (R[1] > 0) p.arcTo(x + w, y, x + w, y + h, R[1]);
+  p.lineTo(x + w, y + h - R[2]);
+  if (R[2] > 0) p.arcTo(x + w, y + h, x, y + h, R[2]);
+  p.lineTo(x + R[3], y + h);
+  if (R[3] > 0) p.arcTo(x, y + h, x, y, R[3]);
+  p.lineTo(x, y + R[0]);
+  if (R[0] > 0) p.arcTo(x, y, x + w, y, R[0]);
   p.closePath();
 }
 
@@ -277,7 +342,7 @@ export function buildPath(o: Obj): Path2D | null {
   switch (o.kind) {
     case "rect": {
       const p = new Path2D();
-      rrect(p, -o.w / 2, -o.h / 2, o.w, o.h, o.r);
+      rrect(p, -o.w / 2, -o.h / 2, o.w, o.h, rectRadii(o));
       return p;
     }
     case "oval": {
@@ -356,16 +421,18 @@ export function shapeToNodes(o: ShapeObj): { nodes: PathNode[]; closed: boolean 
       return { nodes: o.nodes, closed: o.closed };
     case "rect": {
       const hw = o.w / 2, hh = o.h / 2;
-      const r = Math.max(0, Math.min(o.r, hw, hh));
-      if (r <= 0.01) return { nodes: [node(-hw, -hh), node(hw, -hh), node(hw, hh), node(-hw, hh)], closed: true };
-      const k = r * 0.5523;
+      const [tl, tr, br, bl] = rectRadii(o);
+      if (tl <= 0.01 && tr <= 0.01 && br <= 0.01 && bl <= 0.01) {
+        return { nodes: [node(-hw, -hh), node(hw, -hh), node(hw, hh), node(-hw, hh)], closed: true };
+      }
+      const k = (r: number) => r * 0.5523;
       return {
         closed: true,
         nodes: [
-          node(-hw + r, -hh, -k, 0, 0, 0), node(hw - r, -hh, 0, 0, k, 0),
-          node(hw, -hh + r, 0, -k, 0, 0), node(hw, hh - r, 0, 0, 0, k),
-          node(hw - r, hh, k, 0, 0, 0), node(-hw + r, hh, 0, 0, -k, 0),
-          node(-hw, hh - r, 0, k, 0, 0), node(-hw, -hh + r, 0, 0, 0, -k),
+          node(-hw + tl, -hh, -k(tl), 0, 0, 0), node(hw - tr, -hh, 0, 0, k(tr), 0),
+          node(hw, -hh + tr, 0, -k(tr), 0, 0), node(hw, hh - br, 0, 0, 0, k(br)),
+          node(hw - br, hh, k(br), 0, 0, 0), node(-hw + bl, hh, 0, 0, -k(bl), 0),
+          node(-hw, hh - bl, 0, k(bl), 0, 0), node(-hw, -hh + tl, 0, 0, 0, -k(tl)),
         ],
       };
     }
