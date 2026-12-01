@@ -59,6 +59,7 @@ export default function Timeline() {
   const stack = useStore((s) => s.editStack);
   const frame = useStore((s) => s.frame);
   const activeId = useStore((s) => s.activeLayerId);
+  const selIds = useStore((s) => s.selIds);
   const sel = useStore((s) => s.selFrames);
   const playing = useStore((s) => s.playing);
   const loop = useStore((s) => s.loop);
@@ -160,6 +161,9 @@ export default function Timeline() {
       { label: "Cut Frames", shortcut: "Ctrl+Alt+X", onClick: () => A.copyFrames(true) },
       { label: "Copy Frames", shortcut: "Ctrl+Alt+C", onClick: () => A.copyFrames(false) },
       { label: "Paste Frames", shortcut: "Ctrl+Alt+V", disabled: !s.clipFrames, onClick: A.pasteFrames },
+      { sep: true },
+      { label: "Convert Tween to Frame-by-Frame", onClick: A.convertTweenToFrames },
+      { label: "Reverse Frames", onClick: A.reverseFrames },
     ]);
   };
 
@@ -186,6 +190,23 @@ export default function Timeline() {
     ]);
   };
 
+  // frames that hold a property key of the selected object, per layer
+  const propKeyFramesByLayer = new Map<string, number[]>();
+  {
+    const oid = selIds[0];
+    if (oid) {
+      for (const l of layers) {
+        if (l.type === "audio") continue;
+        const frames = new Set<number>();
+        for (const k of l.keys) {
+          const tracks = k.propKeys?.[oid];
+          if (!tracks) continue;
+          for (const list of Object.values(tracks)) for (const pk of list ?? []) frames.add(pk.frame);
+        }
+        if (frames.size) propKeyFramesByLayer.set(l.id, [...frames].sort((a, b) => a - b));
+      }
+    }
+  }
   const layerIdx = layers.findIndex((l) => l.id === activeId);
   const allVisible = layers.every((l) => l.visible);
   const allLocked = layers.every((l) => l.locked);
@@ -344,6 +365,14 @@ export default function Timeline() {
                     ) : (
                       l.keys.map((k) => <Span key={k.id} k={k} fw={fw} layer={l} />)
                     )}
+                    {(propKeyFramesByLayer.get(l.id) ?? []).map((f) => (
+                      <span
+                        key={f}
+                        title={`Property keyframe at frame ${f + 1}`}
+                        className="pointer-events-none absolute top-0.5 z-[2] h-1.5 w-1.5 rotate-45 border border-sky-200/80 bg-sky-400/90"
+                        style={{ left: f * fw + fw / 2 - 3 }}
+                      />
+                    ))}
                     {inSel && <div className="pointer-events-none absolute inset-y-0 bg-accent/30 ring-1 ring-inset ring-accent/70" style={{ left: sel.f0 * fw, width: (sel.f1 - sel.f0 + 1) * fw }} />}
                   </div>
                 );

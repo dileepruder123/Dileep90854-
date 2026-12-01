@@ -1,6 +1,6 @@
 import type { Fill, Gradient, Keyframe, Layer, Obj, PathNode, PropKey, Tween } from "../model/types";
 import { mkKeyframe, uid } from "../model/factory";
-import { applyEase } from "./easing";
+import { applyEase, cubicBezier } from "./easing";
 import { isColor, lerpColor } from "./color";
 import { makeSampler } from "./geometry";
 
@@ -35,13 +35,78 @@ const MOTION_NUM = ["x", "y", "sx", "sy", "skx", "sky", "alpha", "tintAmt", "bri
 const MOTION_COLOR = ["tint", "shColor", "glowColor"];
 const SKIP = new Set(["id", "kind", "name", "rot", "symbolId", "first", "loop", "onClick", "text", "ttype", "font", "align", "assetId", "closed", "star", "bold", "italic"]);
 
-function lerpNodes(a: PathNode[], b: PathNode[], t: number): PathNode[] {
-  if (a.length !== b.length) return a;
-  return a.map((p, i) => {
-    const q = b[i];
-    const l = (u: number, v: number) => u + (v - u) * t;
-    return { x: l(p.x, q.x), y: l(p.y, q.y), ix: l(p.ix, q.ix), iy: l(p.iy, q.iy), ox: l(p.ox, q.ox), oy: l(p.oy, q.oy) };
-  });
+const lerpN = (u: number, v: number, t: number) => u + (v - u) * t;
+
+function lerpNodePair(p: PathNode, q: PathNode, t: number): PathNode {
+  return {
+    x: lerpN(p.x, q.x, t), y: lerpN(p.y, q.y, t),
+    ix: lerpN(p.ix, q.ix, t), iy: lerpN(p.iy, q.iy, t),
+    ox: lerpN(p.ox, q.ox, t), oy: lerpN(p.oy, q.oy, t),
+  };
+}
+
+/**
+ * Re-sample a node ring to `n` nodes, keeping the outline shape: the ring is
+ * walked by arc length and each sample is interpolated inside its source span.
+ * Used to morph between outlines with different node counts.
+ */
+function resampleNodes(nodes: PathNode[], n: number): PathNode[] {
+  if (nodes.length === n) return nodes;
+  if (n <= 0) return [];
+  if (nodes.length === 1) return Array.from({ length: n }, () => ({ ...nodes[0] }));
+  const segLen: number[] = [];
+  let total = 0;
+  for (let i = 0; i < nodes.length; i++) {
+    const a = nodes[i];
+    const b = nodes[(i + 1) % nodes.length];
+    const d = Math.hypot(b.x - a.x, b.y - a.y) || 1e-6;
+    segLen.push(d);
+    total += d;
+  }
+  const out: PathNode[] = [];
+  for (let k = 0; k < n; k++) {
+    let dist = (k / n) * total;
+    let i = 0;
+    while (i < segLen.length - 1 && dist > segLen[i]) {
+      dist -= segLen[i];
+      i++;
+    }
+    const a = nodes[i];
+    const b = nodes[(i + 1) % nodes.length];
+    out.push(lerpNodePair(a, b, Math.max(0, Math.min(1, dist / segLen[i]))));
+  }
+  return out;
+}
+
+/**
+ * Alignment of the two outlines for a shape tween. Keys of the shape tween's
+ * hints point at node indices in the start / end outline; hinted pairs are
+ * matched first, the rest keep their order, and differing node counts are
+ * resampled so every node has a partner.
+ */
+export function alignShapeNodes(a: PathNode[], b: PathNode[], hints?: [number, number][]): [PathNode[], PathNode[]] {
+  const from: PathNode[] = [];
+  const to: PathNode[] = [];
+  const usedA = new Set<number>();
+  const usedB = new Set<number>();
+  for (const [ia, ib] of hints ?? []) {
+    if (ia < 0 || ib < 0 || ia >= a.length || ib >= b.length) continue;
+    if (usedA.has(ia) || usedB.has(ib)) continue;
+    usedA.add(ia);
+    usedB.add(ib);
+    from.push(a[ia]);
+    to.push(b[ib]);
+  }
+  for (let i = 0; i < a.length; i++) if (!usedA.has(i)) from.push(a[i]);
+  for (let i = 0; i < b.length; i++) if (!usedB.has(i)) to.push(b[i]);
+  if (from.length === to.length) return [from, to];
+  if (from.length > to.length) return [from, resampleNodes(to, from.length)];
+  return [resampleNodes(from, to.length), to];
+}
+
+function lerpNodes(a: PathNode[], b: PathNode[], t: number, hints?: [number, number][]): PathNode[] {
+  const [fa, fb] = alignShapeNodes(a, b, hints);
+  return fa.map((p, i) => lerpNodePair(p, fb[i], t));
 }
 function lerpFill(a: Fill, b: Fill, t: number): Fill {
   if (typeof a === "string" && typeof b === "string") return lerpColor(a, b, t);
@@ -87,7 +152,7 @@ export function lerpObj(a: Obj, b: Obj, t: number, tw: Tween): Obj {
       if (typeof av === "number" && typeof bv === "number") out[k] = lerp(av, bv);
       else if (k === "fill") out[k] = lerpFill(av as Fill, bv as Fill, t);
       else if (isColor(av) && isColor(bv)) out[k] = lerpColor(av, bv, t);
-      else if (k === "nodes" && Array.isArray(av) && Array.isArray(bv)) out[k] = lerpNodes(av as PathNode[], bv as PathNode[], t);
+      else if (k === "nodes" && Array.isArray(av) && Array.isArray(bv)) out[k] = lerpNodes(av as PathNode[], bv as PathNode[], t, tw.hints);
     }
   }
   return out as unknown as Obj;
@@ -100,7 +165,40 @@ export interface Resolved {
 }
 
 // ------------------------------------------------------- property keyframes
-/** Interpolate one property track at frame f (linear; holds outside range). */
+/** True when a segment has graph-editor data (tangents or a bezier override). */
+export function propKeyCurved(k: PropKey): boolean {
+  return k.outTan !== undefined || k.inTan !== undefined || !!k.bez;
+}
+
+/**
+ * Cubic Hermite between two keys. Tangents are slopes in value-per-frame; a
+ * missing tangent falls back to the straight-line slope, so keys that were
+ * never edited in the graph editor behave exactly like linear interpolation.
+ */
+export function hermiteAt(a: PropKey, b: PropKey, t: number): number {
+  const v0 = Number(a.value);
+  const v1 = Number(b.value);
+  const df = b.frame - a.frame || 1;
+  const m0 = (a.outTan ?? (v1 - v0) / df) * df;
+  const m1 = (b.inTan ?? (v1 - v0) / df) * df;
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (2 * t3 - 3 * t2 + 1) * v0 + (t3 - 2 * t2 + t) * m0 + (-2 * t3 + 3 * t2) * v1 + (t3 - t2) * m1;
+}
+
+/** Value of one segment at normalised time t (bezier easing wins over tangents). */
+export function segmentValue(a: PropKey, b: PropKey, t: number): number | string {
+  if (typeof a.value !== "number" || typeof b.value !== "number") {
+    return t < 0.5 ? a.value : b.value;
+  }
+  if (a.bez && a.bez.length === 4) {
+    const e = cubicBezier(a.bez[0], a.bez[1], a.bez[2], a.bez[3], t);
+    return (a.value as number) + ((b.value as number) - (a.value as number)) * e;
+  }
+  return hermiteAt(a, b, t);
+}
+
+/** Interpolate one property track at frame f (holds outside the key range). */
 export function samplePropTrack(keys: PropKey[], f: number): number | string | null {
   if (!keys.length) return null;
   const sorted = [...keys].sort((a, b) => a.frame - b.frame);
@@ -111,7 +209,10 @@ export function samplePropTrack(keys: PropKey[], f: number): number | string | n
     const b = sorted[i];
     if (f >= a.frame && f <= b.frame) {
       const t = b.frame === a.frame ? 0 : (f - a.frame) / (b.frame - a.frame);
-      if (typeof a.value === "number" && typeof b.value === "number") return a.value + (b.value - a.value) * t;
+      if (typeof a.value === "number" && typeof b.value === "number") {
+        if (propKeyCurved(a) || propKeyCurved(b)) return segmentValue(a, b, t);
+        return a.value + (b.value - a.value) * t;
+      }
       return t < 0.5 ? a.value : b.value;
     }
   }

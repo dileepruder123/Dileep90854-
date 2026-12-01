@@ -2,7 +2,7 @@ import type {
   AudioClip, Doc, Fill, Keyframe, Layer, LayerType, Obj, PathNode, PathObj, ShapeObj, SymbolType, Tween,
 } from "./model/types";
 import {
-  mkBitmap, mkLayer, mkSymbol, mkSymbolInstance, mkTween, mkText, mkPath, uid,
+  mkBitmap, mkKeyframe, mkLayer, mkSymbol, mkSymbolInstance, mkTween, mkText, mkPath, uid,
 } from "./model/factory";
 import {
   activeLayer, beginGesture, curLayers, endGesture, getState, mutate, mutateLayers, resolvedAll, selectedObjs,
@@ -1004,6 +1004,87 @@ export function pasteFrames() {
 }
 export function selectFrames(sel: { l0: number; l1: number; f0: number; f1: number } | null) {
   set({ selFrames: sel });
+}
+
+/**
+ * Bake tweens into frame-by-frame keyframes on the active layer: every frame of
+ * a tween span becomes a real keyframe holding the resolved pose, and the tween
+ * is removed. Useful before hand-editing or exporting per-frame assets.
+ */
+export function convertTweenToFrames() {
+  const s = getState();
+  const layer = activeLayer(s);
+  if (!layer || layer.type === "audio") return toast("Select a regular layer first");
+  if (!layer.keys.some((k) => k.tween)) return toast("That layer has no tween to convert");
+  beginGesture();
+  mutateLayers("Convert Tween to Frames", (layers) => {
+    const L = layers.find((l) => l.id === layer.id);
+    if (!L) return;
+    const sampled: Keyframe[] = [];
+    for (const k of L.keys) {
+      if (!k.tween) {
+        sampled.push(k);
+        continue;
+      }
+      for (let f = k.start; f < k.start + k.len; f++) {
+        const r = resolveLayer(L, f);
+        const nk = mkKeyframe(f, 1, r ? clone(r.objs) : []);
+        nk.propKeys = f === k.start ? clone(k.propKeys) : undefined;
+        if (f === k.start) {
+          nk.label = k.label;
+          nk.action = k.action;
+          nk.comment = k.comment;
+        }
+        sampled.push(nk);
+      }
+    }
+    L.keys = sampled.sort((a, b) => a.start - b.start);
+  });
+  endGesture("Convert Tween to Frames");
+  toast("Tween baked to frame-by-frame keyframes");
+}
+
+/**
+ * Reverse the frames of the active layer inside the selected frame range (the
+ * whole layer when nothing is selected). Keyframe spans, tweens and property
+ * keys are mirrored so playback runs backwards.
+ */
+export function reverseFrames() {
+  const s = getState();
+  const layer = activeLayer(s);
+  if (!layer || layer.type === "audio") return toast("Select a regular layer first");
+  const end = layer.keys.reduce((m, k) => Math.max(m, k.start + k.len), 0);
+  const sel = s.selFrames;
+  const useSel = !!sel && sel.f1 - sel.f0 >= 1;
+  const a = useSel ? sel!.f0 : 0;
+  const b = useSel ? sel!.f1 + 1 : end;
+  if (b - a < 2) return toast("Select at least two frames to reverse");
+  const inside = layer.keys.filter((k) => k.start >= a && k.start + k.len <= b);
+  if (!inside.length) return toast("No keyframes fully inside that range");
+  const total = b - a;
+  const mirror = (f: number) => a + total - 1 - f;
+  beginGesture();
+  mutateLayers("Reverse Frames", (layers) => {
+    const L = layers.find((l) => l.id === layer.id);
+    if (!L) return;
+    const outside = L.keys.filter((k) => !(k.start >= a && k.start + k.len <= b));
+    const mirrored = inside.map((k) => {
+      const nk = clone(k);
+      nk.start = a + total - (k.start + k.len);
+      if (nk.propKeys) {
+        for (const props of Object.values(nk.propKeys)) {
+          for (const list of Object.values(props)) {
+            for (const pk of list ?? []) pk.frame = mirror(pk.frame);
+            list?.sort((x, y) => x.frame - y.frame);
+          }
+        }
+      }
+      return nk;
+    });
+    L.keys = [...outside, ...mirrored].sort((x, y) => x.start - y.start);
+  });
+  endGesture("Reverse Frames");
+  toast("Frames reversed");
 }
 
 // ------------------------------------------------------------------ playback & navigation

@@ -83,16 +83,17 @@ Status key: **Complete** = works end-to-end (saved, rendered, exported).
 | Feature | Status | Evidence |
 |---|---|---|
 | Layers, keyframes, insert/clear/copy/cut/paste frames, labels, frame actions (stop/play/goto) | Complete | `engine/timeline.ts`, `Timeline.tsx` |
-| Frame comments / markers / work-area / reverse / distribute / convert | Missing → **Phase 3** | — |
+| Frame comments / markers / work-area | Missing → later phase | — |
+| Reverse frames / convert tween to frame-by-frame | Complete | `actions.reverseFrames`, `actions.convertTweenToFrames` (Timeline menu + right-click) |
 | Onion skin (before/after/outline) | Complete | `renderOnion` |
 | Layer types: normal/guide/mask/masked/audio | Complete | `LayerType` |
 | Layer types: folder/camera/script/pose/reference, opacity, blend, parent-child | Missing → **Phase 5** | — |
 | Motion Tween (pos/scale/rot/skew/alpha/color/fx, ease, bezier editor, rotate cw/ccw×turns, motion path + orient) | Complete | `lerpObj`, `BezierEditor` |
 | Classic Tween as distinct kind | Missing → **Phase 3** | motion tween covers the math; add explicit kind |
-| Shape Tween | Partial | works only when node counts match (`lerpNodes` bails otherwise) — needs topology warning |
-| Property keyframes (per-property) | Missing → **Phase 3** | keyframes are all-or-nothing per object |
-| Motion Editor / graph editor | Partial | bezier ease editor only; no per-property curves |
-| Motion presets | Missing → **Phase 3** | — |
+| Shape Tween with hints | Complete | `alignShapeNodes` (hint pairs, arc-length resampling for differing counts), `Tween.hints` + Shape hints panel |
+| Property keyframes (per-property) with tangents + per-segment bezier | Complete | `PropKey.outTan/inTan/bez`, `samplePropTrack`, `advanced.setPropKey/movePropKey/setPropTangent/setPropSegmentEase` |
+| Motion Editor / graph editor (per-property curves, draggable keys & tangents, scrub, linear/smooth, segment easing presets) | Complete | `ProPanels.GraphEditor`, `MotionPanel` track rows |
+| Motion presets | Complete | `advanced.save/apply/import/exportMotionPresets` |
 | Frame Picker | Missing → **Phase 3** | graphic `loop/first` exists, no picker UI |
 
 ## F. Rigging / camera / 3D

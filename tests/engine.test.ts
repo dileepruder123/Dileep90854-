@@ -221,3 +221,78 @@ test("booleans: union of many rings is one outline", async () => {
   assert.equal(out.length, 1);
   assert.equal(ringsArea(out).toFixed(2), "300.00");
 });
+
+// ------------------------------------------------------- graph editor & curves
+test("curves: linear property tracks are unchanged by the curve engine", async () => {
+  const { samplePropTrack } = await import("../src/engine/timeline");
+  const keys = [{ frame: 0, value: 0 }, { frame: 10, value: 100 }];
+  assert.equal(samplePropTrack(keys, 5), 50);
+  assert.equal(samplePropTrack(keys, 2.5), 25);
+});
+
+test("curves: zero tangents ease the segment instead of interpolating linearly", async () => {
+  const { samplePropTrack } = await import("../src/engine/timeline");
+  const keys = [
+    { frame: 0, value: 0, outTan: 0 },
+    { frame: 10, value: 100, inTan: 0 },
+  ];
+  const quarter = Number(samplePropTrack(keys, 2.5));
+  assert.ok(quarter < 25, `expected an ease-in, got ${quarter}`);
+  assert.equal(Number(samplePropTrack(keys, 5)), 50);
+});
+
+test("curves: a per-segment bezier overrides the tangents", async () => {
+  const { samplePropTrack } = await import("../src/engine/timeline");
+  const keys = [
+    { frame: 0, value: 0, bez: [0.42, 0, 0.58, 1] as [number, number, number, number] },
+    { frame: 10, value: 100 },
+  ];
+  const quarter = Number(samplePropTrack(keys, 2.5));
+  assert.ok(quarter < 25 && quarter > 0, `expected an eased value, got ${quarter}`);
+  assert.ok(Math.abs(Number(samplePropTrack(keys, 5)) - 50) < 0.5);
+});
+
+test("curves: tangents survive a clone of the document", async () => {
+  const doc = makeDoc({ name: "T", w: 200, h: 200, fps: 24 });
+  const l = mkLayer("L");
+  l.keys = [{ id: "k1", start: 0, len: 5, objs: [], tween: null, label: "", action: "", propKeys: { o1: { x: [{ frame: 0, value: 0, outTan: 4, inTan: 1, bez: [0.1, 0.2, 0.3, 0.4] }] } } }];
+  doc.layers = [l];
+  const back = structuredClone(doc);
+  const k = back.layers[0].keys[0].propKeys!.o1!.x![0];
+  assert.equal(k.outTan, 4);
+  assert.deepEqual(k.bez, [0.1, 0.2, 0.3, 0.4]);
+});
+
+// --------------------------------------------------------------- shape hints
+const ring = (pts: [number, number][]): { x: number; y: number; ix: number; iy: number; ox: number; oy: number }[] =>
+  pts.map(([x, y]) => ({ x, y, ix: 0, iy: 0, ox: 0, oy: 0 }));
+
+test("shape hints: hinted node pairs are matched first", async () => {
+  const { alignShapeNodes } = await import("../src/engine/timeline");
+  const a = ring([[0, 0], [10, 0], [10, 10], [0, 10]]);
+  const b = ring([[100, 100], [110, 100], [110, 110], [100, 110]]);
+  const [fa, fb] = alignShapeNodes(a, b, [[0, 2]]);
+  assert.equal(fa[0].x, 0);
+  assert.equal(fb[0].x, 110);
+  assert.equal(fa.length, 4);
+});
+
+test("shape hints: differing node counts are resampled so every node has a partner", async () => {
+  const { alignShapeNodes } = await import("../src/engine/timeline");
+  const a = ring([[0, 0], [10, 0], [10, 10], [0, 10]]);
+  const b = ring([[0, 0], [5, 0], [10, 0], [10, 5], [10, 10], [5, 10], [0, 10], [0, 5]]);
+  const [fa, fb] = alignShapeNodes(a, b, []);
+  assert.equal(fa.length, 8);
+  assert.equal(fb.length, 8);
+});
+
+test("shape hints: a shape tween morphs hinted nodes towards their partners", async () => {
+  const { lerpObj } = await import("../src/engine/timeline");
+  const a = { ...mkRect(50, 50, 40, 40, { fill: "#ff0000" }), kind: "path" as const, nodes: ring([[0, 0], [10, 0], [10, 10], [0, 10]]), closed: true } as unknown as Obj;
+  const b = { ...a, x: 90, y: 50, nodes: ring([[100, 0], [110, 0], [110, 10], [100, 10]]) } as unknown as Obj;
+  const tw = mkTween("shape", { hints: [[0, 2]] });
+  const mid = lerpObj(a, b, 0.5, tw) as unknown as { nodes: { x: number; y: number }[] };
+  // a.nodes[0] (0,0) is hinted to b.nodes[2] (110,10) → mid = (55, 5)
+  assert.equal(mid.nodes[0].x, 55);
+  assert.equal(mid.nodes[0].y, 5);
+});

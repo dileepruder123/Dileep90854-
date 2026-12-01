@@ -39,12 +39,21 @@ exporters (spritesheet, editable HTML5) ──► Export modal
 - Gradient transform: on-stage centre/axis handles plus numeric gx/gy/gr fields.
 - Remaining: group/ungroup (Phase 3/9 UI polish), select-similar, paste attributes.
 
-## Phase 3 — Timeline & animation (slices in this build)
+## Phase 3 — Timeline & animation (complete)
 - Classic Tween kind (same interpolation as Motion, distinct UI + export label).
 - Property keyframes: `Keyframe.propKeys` overlay resolved in `resolveLayer`.
 - Motion presets: save/apply/rename/delete (localStorage + JSON import/export).
 - Frame Picker panel (graphic symbol frames → set instance `first`).
-- Remaining: full graph editor, shape-hint topology handling.
+- Graph editor: per-property curves with draggable keys (re-time / re-value),
+  draggable in/out tangent handles (`PropKey.inTan/outTan`, cubic Hermite),
+  per-segment bezier easing presets (`PropKey.bez`), linear/smooth actions and
+  click-to-scrub — `src/ui/ProPanels.tsx` + `src/advanced.ts`.
+- Shape hints: `Tween.hints` pairs start/end outline nodes, nearest-distance
+  auto-generation, and arc-length resampling so outlines with different node
+  counts still morph (`alignShapeNodes` in `src/engine/timeline.ts`).
+- Timeline polish: property-keyframe diamonds on layer rows, "Convert Tween to
+  Frame-by-Frame", "Reverse Frames" (mirrors spans, tweens and property keys).
+- Remaining: frame markers/comments UI, shape-hint on-canvas node picking.
 
 ## Phase 4 — Character animation (slices in this build)
 - `src/engine/rig.ts`: FK, two-bone IK, CCD IK, angle constraints, pose keyframes.

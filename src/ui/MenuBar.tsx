@@ -76,6 +76,8 @@ export default function MenuBar() {
       c("ins.layer"), c("ins.audioLayer"), SEP,
       c("tl.frame"), c("tl.key"), c("tl.blank"), SEP,
       c("tl.motion"), c("tl.classic"), c("tl.shape"), c("tl.propKey"), c("tl.removeTween"), SEP,
+      c("tl.bake"), c("tl.reverse"), SEP,
+      c("tl.linearCurve"), c("tl.smoothCurve"), c("tl.autoHints"), SEP,
       c("ins.camera"), c("ins.bone"),
     ],
     Modify: [

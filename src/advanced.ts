@@ -162,6 +162,220 @@ export function clearPropKeys(prop?: string) {
   });
 }
 
+// ------------------------------------------------------------- graph editor edits
+/** Walk every property-key list of `prop` on the active layer (all keyframes). */
+function eachPropList(prop: string, fn: (list: PropKey[]) => void) {
+  const obj = firstSelected();
+  const layer = activeLayer();
+  if (!obj || !layer) return;
+  mutateLayers("Property Key", (layers) => {
+    const l = layers.find((it) => it.id === layer.id);
+    if (!l) return;
+    for (const kf of l.keys) {
+      const list = kf.propKeys?.[obj.id]?.[prop];
+      if (!list?.length) continue;
+      fn(list);
+      list.sort((a, b) => a.frame - b.frame);
+    }
+  });
+}
+
+/** Move a key to another frame and/or value (graph editor drag). */
+export function movePropKey(prop: string, fromFrame: number, patch: { frame?: number; value?: number }) {
+  const layer = activeLayer();
+  const len = layer ? Math.max(1, layerEndOf(layer)) : Infinity;
+  eachPropList(prop, (list) => {
+    const k = list.find((it) => it.frame === fromFrame);
+    if (!k) return;
+    if (patch.value !== undefined && typeof k.value === "number") k.value = patch.value;
+    if (patch.frame !== undefined) {
+      const f = Math.max(0, Math.min(len - 1, Math.round(patch.frame)));
+      k.frame = f;
+      // two keys can never share a frame: the one being dragged wins
+      for (let i = list.length - 1; i >= 0; i--) if (list[i] !== k && list[i].frame === f) list.splice(i, 1);
+    }
+  });
+}
+
+function layerEndOf(l: Layer): number {
+  let e = 0;
+  for (const k of l.keys) e = Math.max(e, k.start + k.len);
+  return e;
+}
+
+/** Set (or clear, with null) the in/out tangent slope of one property key. */
+export function setPropTangent(prop: string, frame: number, which: "in" | "out", slope: number | null) {
+  eachPropList(prop, (list) => {
+    const k = list.find((it) => it.frame === frame);
+    if (!k) return;
+    if (slope === null) {
+      if (which === "in") delete k.inTan;
+      else delete k.outTan;
+      return;
+    }
+    if (which === "in") k.inTan = slope;
+    else k.outTan = slope;
+  });
+}
+
+/** Apply a cubic-bezier easing to the segment that starts at `frame`. */
+export function setPropSegmentEase(prop: string, frame: number, bez: [number, number, number, number] | null) {
+  eachPropList(prop, (list) => {
+    const k = list.find((it) => it.frame === frame);
+    if (!k) return;
+    if (bez) k.bez = bez;
+    else delete k.bez;
+  });
+}
+
+/** Straighten a property curve: drop every tangent and bezier override. */
+export function linearizePropTrack(prop: string) {
+  eachPropList(prop, (list) => {
+    for (const k of list) {
+      delete k.outTan;
+      delete k.inTan;
+      delete k.bez;
+    }
+  });
+  toast("Property curve is linear");
+}
+
+/** Smooth a property curve: tangents from the neighbouring keys (catmull-rom). */
+export function smoothPropTrack(prop: string) {
+  eachPropList(prop, (list) => {
+    const sorted = [...list].sort((a, b) => a.frame - b.frame);
+    sorted.forEach((k, i) => {
+      const prev = sorted[i - 1];
+      const next = sorted[i + 1];
+      if (!prev || !next || typeof prev.value !== "number" || typeof next.value !== "number") {
+        // endpoints: flat tangents give the classic ease-in / ease-out
+        if (prev) delete k.inTan; else k.inTan = 0;
+        if (next) delete k.outTan; else k.outTan = 0;
+        return;
+      }
+      const slope = (Number(next.value) - Number(prev.value)) / Math.max(1, next.frame - prev.frame);
+      const handled = knotTangents(sorted, i, slope);
+      k.inTan = handled.in;
+      k.outTan = handled.out;
+    });
+  });
+  toast("Property curve smoothed");
+}
+
+/** Shared catmull-rom style tangents, clamped so the curve never overshoots a key. */
+function knotTangents(sorted: PropKey[], i: number, slope: number): { in: number; out: number } {
+  const k = sorted[i];
+  const prev = sorted[i - 1];
+  const next = sorted[i + 1];
+  if (!prev || !next || typeof k.value !== "number"
+    || typeof prev.value !== "number" || typeof next.value !== "number") return { in: slope, out: slope };
+  const dPrev = k.frame - prev.frame || 1;
+  const dNext = next.frame - k.frame || 1;
+  // A monotone (Fritsch–Carlson) limit keeps smooth curves from overshooting.
+  const sPrev = (Number(k.value) - Number(prev.value)) / dPrev;
+  const sNext = (Number(next.value) - Number(k.value)) / dNext;
+  if (sPrev * sNext <= 0) return { in: 0, out: 0 };
+  const m = (sPrev + sNext) / 2;
+  const lim = 3 * Math.min(Math.abs(sPrev), Math.abs(sNext));
+  const v = Math.sign(m) * Math.min(Math.abs(m), lim);
+  return { in: v, out: v };
+}
+
+/** Run `fn` on the tween of the keyframe at the playhead, creating hints as needed. */
+function withTween(fn: (tw: Tween) => void, label = "Shape Hints") {
+  mutateLayers(label, (layers) => {
+    const st = getState();
+    const layer = layers.find((l) => l.id === st.activeLayerId);
+    if (!layer) return;
+    const kf = keyAt(layer, st.frame);
+    if (!kf?.tween) return;
+    fn(kf.tween);
+  });
+}
+
+// ---------------------------------------------------------------- shape hints
+export function shapeHints(): [number, number][] {
+  const st = getState();
+  const layer = activeLayer();
+  const kf = layer ? keyAt(layer, st.frame) : null;
+  return kf?.tween?.hints ? [...kf.tween.hints] : [];
+}
+
+export function addShapeHint(from: number, to: number) {
+  withTween((tw) => {
+    const hints = tw.hints ? [...tw.hints] : [];
+    if (hints.some(([a, b]) => a === from && b === to)) return;
+    hints.push([Math.max(0, Math.round(from)), Math.max(0, Math.round(to))]);
+    tw.hints = hints;
+  });
+}
+
+export function setShapeHint(index: number, from: number, to: number) {
+  withTween((tw) => {
+    if (!tw.hints || !tw.hints[index]) return;
+    tw.hints[index] = [Math.max(0, Math.round(from)), Math.max(0, Math.round(to))];
+  });
+}
+
+export function removeShapeHint(index: number) {
+  withTween((tw) => {
+    const hints = (tw.hints ?? []).filter((_, i) => i !== index);
+    tw.hints = hints.length ? hints : undefined;
+  });
+}
+
+export function clearShapeHints() {
+  withTween((tw) => {
+    delete tw.hints;
+  });
+}
+
+/**
+ * Pair up start/end outline nodes by nearest distance, which is what the hint
+ * tool does by hand: builds up to `count` conflict-free [from, to] pairs.
+ */
+export function autoShapeHints(count = 4) {
+  const st = getState();
+  const layer = activeLayer();
+  if (!layer) return toast("Select a shape-tween layer first");
+  const kf = keyAt(layer, st.frame);
+  const nk = kf ? nextKeyframe(layer, kf) : null;
+  if (!kf?.tween || kf.tween.kind !== "shape" || !nk) {
+    return toast("Put the playhead on a shape tween to auto-generate hints");
+  }
+  const shapeA = kf.objs.find(isNodeShape);
+  const shapeB = nk.objs.find(isNodeShape);
+  if (!shapeA || !shapeB) return toast("Shape tweens need path nodes at both ends");
+  const pairs: { a: number; b: number; d: number }[] = [];
+  shapeA.nodes.forEach((p, i) => {
+    shapeB.nodes.forEach((q, j) => pairs.push({ a: i, b: j, d: Math.hypot(p.x - q.x, p.y - q.y) }));
+  });
+  pairs.sort((p, q) => p.d - q.d);
+  const usedA = new Set<number>();
+  const usedB = new Set<number>();
+  const hints: [number, number][] = [];
+  for (const p of pairs) {
+    if (hints.length >= Math.max(1, Math.min(count, shapeA.nodes.length, shapeB.nodes.length))) break;
+    if (usedA.has(p.a) || usedB.has(p.b)) continue;
+    usedA.add(p.a);
+    usedB.add(p.b);
+    hints.push([p.a, p.b]);
+  }
+  withTween((tw) => {
+    tw.hints = hints.length ? hints : undefined;
+  });
+  toast(hints.length ? `Added ${hints.length} shape hints` : "No hints could be matched");
+}
+
+/** Any object that carries an editable node ring (used by shape hints). */
+export function isNodeShape(o: Obj): o is Extract<Obj, { kind: "path" }> {
+  return o.kind === "path";
+}
+
+function nextKeyframe(l: Layer, k: Keyframe): Keyframe | null {
+  return l.keys.find((x) => x.start === k.start + k.len) ?? null;
+}
+
 /** Frames holding any property key for every property of the selection. */
 export function propKeyFrames(): number[] {
   return Array.from(new Set(propTracks().flatMap((t) => t.keys.map((k) => k.frame)))).sort((a, b) => a - b);

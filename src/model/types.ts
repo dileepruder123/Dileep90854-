@@ -177,12 +177,20 @@ export interface Tween {
   turns: number;
   path: PathNode[] | null;
   orient: boolean;
+  // --- v3 shape-tween topology: [fromNodeIndex, toNodeIndex] hint pairs ---
+  hints?: [number, number][];
 }
 
 /** One property keyframe inside a keyframe span (property-level animation). */
 export interface PropKey {
   frame: number; // absolute frame within the layer timeline
   value: number | string;
+  // --- v3 graph editor: slope of the curve leaving / entering this key,
+  //     in value units per frame. Undefined = linear towards the neighbour.
+  outTan?: number;
+  inTan?: number;
+  // --- v3 per-segment easing override: cubic-bezier on normalised time
+  bez?: [number, number, number, number];
 }
 export type PropMap = Partial<Record<string, PropKey[]>>;
 /** Per-object property tracks inside one keyframe: { objId: { prop: PropKey[] } } */
