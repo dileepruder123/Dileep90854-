@@ -51,6 +51,21 @@ npm run render:demo  # headless render of the demo project → output/*.png, dem
 `Ctrl+Z` / `Ctrl+Y` undo/redo. Full list: Edit ▸ Keyboard Shortcuts (with conflict
 detection and JSON import/export).
 
+
+## See it running
+
+The demo project rendered by the shipped renderer (`npm run render:demo`) — no screenshots, this is
+the same `renderFrameToCanvas` + `encodeGif` path the app uses:
+
+![Animation Studio demo](docs/media/demo.gif)
+
+| frame 1 | frame 13 | frame 25 | frame 49 |
+|---|---|---|---|
+| ![](docs/media/demo-frame-001.png) | ![](docs/media/demo-frame-013.png) | ![](docs/media/demo-frame-025.png) | ![](docs/media/demo-frame-049.png) |
+
+**Try it without installing anything:** [`site/animate-studio.html`](site/animate-studio.html) — the
+whole editor in one 740 KB file. Download it and double-click.
+
 ## When something looks broken
 
 - The dev server now prints **every request** (`200 GET /src/App.tsx 1ms`, and
