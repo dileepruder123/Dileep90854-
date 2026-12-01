@@ -164,3 +164,11 @@ test("scene file: export → import round trip remaps ids and keeps symbols", as
   assert.notEqual((importedInst as { symbolId: string }).symbolId, sym.id, "ids are fresh");
   assert.throws(() => parseSceneFile("{}"), /Not an AniStudio scene file/);
 });
+
+test("migration: the retired \u201cwebgl\u201d target becomes html5 instead of a fake renderer", () => {
+  const doc = makeDoc();
+  (doc as unknown as { target: string }).target = "webgl";
+  const { doc: out, warnings } = migrateDoc(doc);
+  assert.equal(out.target, "html5");
+  assert.ok(warnings.some((w) => /webgl/i.test(w)), "the user is told the target was never real");
+});

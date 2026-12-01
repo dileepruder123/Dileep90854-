@@ -75,6 +75,10 @@ export async function parseProject(text: string): Promise<Doc> {
   d.grid ??= base.grid;
   d.swatches ??= base.swatches;
   d.target ??= "html5";
+  if ((d.target as string) === "webgl") {
+    // older builds offered a "WebGL" target that always used the Canvas 2D renderer.
+    d.target = "html5";
+  }
   d.bg ??= "#ffffff";
   for (const [id, m] of Object.entries(p.media ?? {})) {
     if (m.type === "image") await registerImage(id, m.name, m.data);

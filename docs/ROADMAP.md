@@ -160,6 +160,12 @@ exporters (spritesheet, editable HTML5) ──► Export modal
   saturate, hue, sepia, grayscale, inner glow/shadow approximations).
 - Remaining: genuine WebGL renderer, 3D, VR (External).
 
+## Audit — concept-by-concept status (`docs/CONCEPT_STATUS.md`)
+- 88 verifiable items across the brief's 15 areas: **61 complete (69%)**, 11 partial,
+  12 missing, 4 external (MP4, XFL/FLA/SWF, PSD/AI/EPS, 3D/360 VR).
+- Removed the fake “WebGL 2D” document target; `Doc.target` is `html5 | video` and legacy
+  `webgl` documents migrate to `html5` with a warning (test coverage included).
+
 ## Build 6 — rectangles, paragraphs, frame metadata, work area, onion skin
 - Per-corner rect radii (`RectObj.rc`, `rectRadii()`, per-corner `rrect()`/`shapeToNodes`),
   TL/TR/BR/BL fields + Uniform reset in Properties.

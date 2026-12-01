@@ -90,7 +90,7 @@ function DocSettings() {
         </div>
         <div className="flex items-center gap-2">
           <span className="w-12 text-[11px] text-ink-400">Target</span>
-          <Select value={target} onChange={setTarget} className="flex-1" options={[{ v: "html5", l: "HTML5 Canvas" }, { v: "webgl", l: "WebGL 2D (uses the same renderer)" }, { v: "video", l: "Video / animated GIF" }]} />
+          <Select value={target} onChange={setTarget} className="flex-1" options={[{ v: "html5", l: "HTML5 Canvas" }, { v: "video", l: "Video / animated GIF" }]} />
         </div>
         <div className="grid grid-cols-3 gap-3">
           <div>

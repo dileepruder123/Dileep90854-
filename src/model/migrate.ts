@@ -80,6 +80,11 @@ export function migrateDoc(raw: Doc): MigrationResult {
   d.swatches ??= ["#000000", "#ffffff", "#ff5f56", "#ffbd2e", "#3ddc97", "#4f80ff"];
   d.grid ??= { size: 40, color: "#888888" };
   d.target ??= "html5";
+  if ((d.target as string) === "webgl") {
+    // older builds offered a "WebGL" target that always used the Canvas 2D renderer.
+    d.target = "html5";
+    if (Array.isArray(warnings)) warnings.push("Document target \"webgl\" was never a real renderer; reset to HTML5 Canvas.");
+  }
   d.bg ??= "#ffffff";
   if (typeof d.w !== "number" || d.w < 1) { d.w = 1280; warnings.push("Invalid width reset to 1280."); }
   if (typeof d.h !== "number" || d.h < 1) { d.h = 720; warnings.push("Invalid height reset to 720."); }

@@ -336,7 +336,7 @@ function DocSection() {
       <ColorField label="Color" value={doc.bg} onChange={(c) => A.setDocProps({ bg: c })} />
       <Row>
         <span className="w-12 text-[11px] text-ink-400">Target</span>
-        <Select value={doc.target} onChange={(v) => A.setDocProps({ target: v })} className="flex-1" options={[{ v: "html5", l: "HTML5 Canvas" }, { v: "webgl", l: "WebGL 2D" }, { v: "video", l: "Video / GIF" }]} />
+        <Select value={doc.target} onChange={(v) => A.setDocProps({ target: v })} className="flex-1" options={[{ v: "html5", l: "HTML5 Canvas" }, { v: "video", l: "Video / GIF" }]} />
       </Row>
       <Btn onClick={() => set({ modal: "docSettings" })}>Document settings…</Btn>
     </Section>

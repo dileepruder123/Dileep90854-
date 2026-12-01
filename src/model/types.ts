@@ -406,7 +406,7 @@ export interface Doc {
   h: number;
   fps: number;
   bg: string;
-  target: "html5" | "webgl" | "video";
+  target: "html5" | "video"; // legacy "webgl" documents are migrated to html5 (no WebGL renderer exists)
   layers: Layer[];
   symbols: Record<string, Sym>;
   media: Record<string, MediaItem>;
