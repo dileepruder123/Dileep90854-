@@ -238,6 +238,7 @@ function AudioSection() {
 
 function ToolSection() {
   const tool = useStore((s) => s.tool);
+  const hasPressure = detectPressure();
   const o = useStore((s) => s.toolOpts);
   const mergeMode = useStore((s) => !!s.doc.meta?.mergeDrawing);
   const fill = useStore((s) => s.fill);
@@ -264,7 +265,20 @@ function ToolSection() {
         </>
       )}
       {tool === "rect" && <NumField label="R" suffix="px · corner radius" value={o.radius} min={0} max={1000} onChange={(v) => setO({ radius: v })} />}
-      {tool === "oval" && <NumField label="I" suffix="% · inner radius" value={o.inner} min={0} max={95} decimals={0} onChange={(v) => setO({ inner: v })} />}
+      {tool === "oval" && (
+        <>
+          <Row>
+            <NumField label="A0" suffix="° start" value={o.ovalStart} min={-360} max={360} decimals={0} onChange={(v) => setO({ ovalStart: v })} />
+            <NumField label="A1" suffix="° end" value={o.ovalEnd} min={-360} max={360} decimals={0} onChange={(v) => setO({ ovalEnd: v })} />
+          </Row>
+          <Row>
+            <Btn onClick={() => setO({ ovalStart: 0, ovalEnd: 360, inner: 0 })}>Ellipse</Btn>
+            <Btn onClick={() => setO({ ovalStart: 0, ovalEnd: 180, inner: 0 })}>Arc</Btn>
+            <Btn onClick={() => setO({ ovalStart: 0, ovalEnd: 360, inner: 40 })}>Donut</Btn>
+          </Row>
+          <NumField label="I" suffix="% · inner radius" value={o.inner} min={0} max={95} decimals={0} onChange={(v) => setO({ inner: v })} />
+        </>
+      )}
       {tool === "star" && (
         <>
           <Row>
@@ -278,6 +292,11 @@ function ToolSection() {
         <>
           <NumField label="S" suffix="px · size" value={o.brushSize} min={1} max={200} decimals={0} onChange={(v) => setO({ brushSize: v })} />
           <Select value={o.brushMode} onChange={(v) => setO({ brushMode: v })} options={[{ v: "fluid", l: "Fluid brush (pressure + speed)" }, { v: "classic", l: "Classic brush (pressure only)" }]} className="w-full" />
+          <p className={`text-[10px] leading-relaxed ${hasPressure ? "text-emerald-400" : "text-amber-400"}`}>
+            {hasPressure
+              ? "Stylus detected — pressure and tilt drive the brush width."
+              : "No pressure-capable input detected (mouse/trackpad): strokes keep a constant width. Connect a pen tablet for pressure and tilt."}
+          </p>
           <NumField label="T" suffix="% · end taper" value={o.brushTaper} min={0} max={100} decimals={0} onChange={(v) => setO({ brushTaper: v })} />
           {o.brushMode === "fluid" && (
             <NumField label="M" suffix="% · width smoothing" value={o.brushSmoothing} min={0} max={100} decimals={0} onChange={(v) => setO({ brushSmoothing: v })} />
@@ -437,6 +456,30 @@ function ObjectSections({ objs }: { objs: Obj[] }) {
             <NumField label="L" title="Line height" value={o.lh} step={0.05} min={0.5} max={4} onChange={(v) => u("Leading", (ob) => ob.kind === "text" && (ob.lh = v))} />
           </div>
           <Select value={o.ttype} onChange={(v) => u("Text Type", (ob) => ob.kind === "text" && (ob.ttype = v))} options={[{ v: "static", l: "Static text" }, { v: "dynamic", l: "Dynamic text" }, { v: "input", l: "Input text" }]} className="w-full" />
+          <Row>
+            <NumField
+              label="Wrap"
+              title="Area text: wrap width in px (0 = auto width)"
+              value={o.boxW ?? 0}
+              min={0}
+              max={4000}
+              decimals={0}
+              onChange={(v) => A.setTextBoxWidth(v)}
+            />
+            <span className="text-[10px] text-ink-500">{o.pathNodes ? "on path" : o.boxW ? "area text" : "auto"}</span>
+          </Row>
+          <Row>
+            <Btn onClick={A.textOnPath} title="Attach this text to the selected path">Text on path</Btn>
+            <Btn variant="ghost" disabled={!o.pathNodes} onClick={A.detachTextFromPath}>Detach</Btn>
+          </Row>
+          {o.pathNodes && (
+            <Row>
+              <NumField label="Start" suffix="%" value={Math.round((o.pathOffset ?? 0) * 100)} min={0} max={100} decimals={0}
+                onChange={(v) => u("Text Path Offset", (ob) => ob.kind === "text" && (ob.pathOffset = v / 100))} />
+              <Btn active={o.pathSided !== "right"} onClick={() => u("Text Path Side", (ob) => ob.kind === "text" && (ob.pathSided = "left"))}>Left</Btn>
+              <Btn active={o.pathSided === "right"} onClick={() => u("Text Path Side", (ob) => ob.kind === "text" && (ob.pathSided = "right"))}>Right</Btn>
+            </Row>
+          )}
           <Btn onClick={A.breakApart}>Break apart into letters (Ctrl+B)</Btn>
         </Section>
       )}
@@ -528,6 +571,13 @@ function ObjectSections({ objs }: { objs: Obj[] }) {
       </Section>
     </>
   );
+}
+
+/** True when the input device can report pressure (pen/stylus). */
+function detectPressure(): boolean {
+  if (typeof navigator === "undefined" || typeof window === "undefined") return false;
+  const nav = navigator as Navigator & { maxTouchPoints?: number };
+  return typeof PointerEvent !== "undefined" && (nav.maxTouchPoints ?? 0) > 0;
 }
 
 export default function Properties() {

@@ -72,13 +72,51 @@ function measureCtx(): CanvasRenderingContext2D {
 export function fontString(t: TextObj): string {
   return `${t.italic ? "italic " : ""}${t.bold ? "bold " : ""}${Math.max(1, t.size)}px ${t.font}`;
 }
+/**
+ * Wrap words to a pixel width (area text). Explicit newlines always break, and a
+ * single word longer than the box is broken by character so nothing overflows.
+ */
+export function wrapText(text: string, maxW: number, widthOf: (s: string) => number): string[] {
+  const out: string[] = [];
+  const chop = (line: string) => {
+    // break words that are wider than the box on their own
+    let rest = line;
+    while (widthOf(rest) > maxW && rest.length > 1) {
+      let cut = rest.length - 1;
+      while (cut > 1 && widthOf(rest.slice(0, cut)) > maxW) cut--;
+      out.push(rest.slice(0, cut));
+      rest = rest.slice(cut);
+    }
+    out.push(rest);
+  };
+  for (const para of text.split("\n")) {
+    const words = para.split(/(\s+)/).filter((w) => w.length);
+    let line = "";
+    for (const word of words) {
+      const next = line + word;
+      if (widthOf(next) <= maxW || !line.trim()) {
+        line = next;
+        continue;
+      }
+      out.push(line.replace(/\s+$/, ""));
+      line = word.replace(/^\s+/, "");
+    }
+    const trimmed = line.replace(/\s+$/, "");
+    if (widthOf(trimmed) > maxW) chop(trimmed);
+    else out.push(trimmed);
+  }
+  return out.length ? out : [""];
+}
+
 export function measureText(t: TextObj): { w: number; h: number; lines: string[] } {
   const c = measureCtx();
   c.font = fontString(t);
-  const lines = t.text.split("\n");
+  const widthOf = (s: string) => c.measureText(s).width + t.ls * s.length;
+  const lines = t.boxW && t.boxW > 4 ? wrapText(t.text, t.boxW, widthOf) : t.text.split("\n");
   let w = 0;
-  for (const l of lines) w = Math.max(w, c.measureText(l).width + t.ls * l.length);
-  return { w: Math.max(w, 4), h: Math.max(lines.length * t.size * t.lh, t.size), lines };
+  for (const l of lines) w = Math.max(w, widthOf(l));
+  const boxW = t.boxW && t.boxW > 4 ? t.boxW : 0;
+  return { w: Math.max(boxW || w, 4), h: Math.max(lines.length * t.size * t.lh, t.size), lines };
 }
 
 // ---------- paths ----------

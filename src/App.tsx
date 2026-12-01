@@ -12,7 +12,7 @@ import Timeline from "./ui/Timeline";
 import Properties from "./ui/Properties";
 import Library from "./ui/Library";
 import ScenePanel from "./ui/ScenePanel";
-import { AlignPanel, ColorPanel, HistoryPanel, SwatchesPanel, TransformPanel } from "./ui/Panels";
+import { AlignPanel, ColorPanel, HistoryPanel, SwatchesPanel, TransformPanel, ViewPanel } from "./ui/Panels";
 import {
   A11yPanel, CameraPanel, FiltersPanel, FramePickerPanel, LipSyncPanel, MotionPanel, RigPanel, ScriptPanel, TracePanel,
   WarpPanel,
@@ -83,6 +83,7 @@ function RightColumn({ ws, panel2H, setPanel2H }: { ws: Workspace; panel2H: numb
               tabs={[
                 { id: "color", label: "Color" }, { id: "swatches", label: "Swatches" }, { id: "align", label: "Align" },
                 { id: "transform", label: "Transform" }, { id: "history", label: "History" }, { id: "scenes", label: "Scenes" },
+                { id: "view", label: "View" },
                 { id: "motion", label: "Motion" }, { id: "rig", label: "Rig" }, { id: "camera", label: "Camera" },
                 { id: "frames", label: "Frames" }, { id: "filters", label: "Filters" }, { id: "scripts", label: "Scripts" },
                 { id: "warp", label: "Warp" }, { id: "lipsync", label: "Lip Sync" }, { id: "trace", label: "Trace" }, { id: "a11y", label: "A11y" },
@@ -97,6 +98,7 @@ function RightColumn({ ws, panel2H, setPanel2H }: { ws: Workspace; panel2H: numb
               {ws.tab2 === "transform" && <TransformPanel />}
               {ws.tab2 === "history" && <HistoryPanel />}
               {ws.tab2 === "scenes" && <ScenePanel />}
+              {ws.tab2 === "view" && <ViewPanel />}
               {ws.tab2 === "motion" && <MotionPanel />}
               {ws.tab2 === "rig" && <RigPanel />}
               {ws.tab2 === "camera" && <CameraPanel />}

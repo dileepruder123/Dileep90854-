@@ -1,5 +1,5 @@
-import type { BitmapObj, BlendMode, CameraState, Doc, Fill, Layer, Obj, SymObj, WarpMesh } from "../model/types";
-import { buildPath, fontString, localBounds, measureText, objMatrix, type Rect, buildWarpedPath } from "./geometry";
+import type { BitmapObj, BlendMode, CameraState, Doc, Fill, Layer, Obj, SymObj, TextObj, WarpMesh } from "../model/types";
+import { buildPath, buildWarpedPath, fontString, localBounds, makeSampler, measureText, objMatrix, type Rect } from "./geometry";
 import { resolveLayer, timelineLength } from "./timeline";
 import { rgbaCss } from "./color";
 import { getImage } from "./assets";
@@ -309,6 +309,40 @@ function drawWarpedBitmap(ctx: CanvasRenderingContext2D, ob: BitmapObj, m: WarpM
   }
 }
 
+/**
+ * Draw a text object along a path: glyphs advance by their own width and rotate
+ * to the local tangent. Off-curve glyphs simply stop at the path end.
+ */
+function drawTextOnPath(ctx: CanvasRenderingContext2D, ob: TextObj) {
+  if (ob.tintAmt) {
+    /* tint is applied by the caller through the transform/alpha stack */
+  }
+  ctx.font = fontString(ob);
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  ctx.fillStyle = ob.color;
+  const sampler = makeSampler(ob.pathNodes!);
+  const text = ob.text.replace(/\n/g, " ");
+  const widths = [...text].map((ch) => ctx.measureText(ch).width + ob.ls);
+  const total = widths.reduce((a, b) => a + b, 0);
+  const flip = ob.pathSided === "right" ? -1 : 1;
+  const start = (ob.pathOffset ?? 0) * Math.max(0, sampler.length - total);
+  let d = start;
+  [...text].forEach((ch, i) => {
+    const mid = d + widths[i] / 2;
+    d += widths[i];
+    if (ch === " ") return;
+    const p = sampler.at(sampler.length ? mid / sampler.length : 0);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate((p.angle * Math.PI) / 180);
+    if (flip < 0) ctx.rotate(Math.PI);
+    ctx.translate(0, flip < 0 ? ob.size * 0.35 : -ob.size * 0.35);
+    ctx.fillText(ch, 0, 0);
+    ctx.restore();
+  });
+}
+
 function drawCore(ctx: CanvasRenderingContext2D, ob: Obj, info: DrawInfo, o: RenderOpts, alpha: number) {
   ctx.save();
   ctx.transform(...objMatrix(ob));
@@ -325,6 +359,11 @@ function drawCore(ctx: CanvasRenderingContext2D, ob: Obj, info: DrawInfo, o: Ren
         ctx.lineWidth = hair;
         ctx.strokeStyle = info.color;
         ctx.strokeRect(-mt.w / 2, -mt.h / 2, mt.w, mt.h);
+        break;
+      }
+      // text on a path: each glyph is placed along the outline with its tangent
+      if (ob.pathNodes && ob.pathNodes.length > 1) {
+        drawTextOnPath(ctx, ob);
         break;
       }
       ctx.font = fontString(ob);

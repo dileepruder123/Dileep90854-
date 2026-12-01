@@ -446,3 +446,79 @@ test("skin: weights can be smoothed and stay normalised", async () => {
     assert.ok(Math.abs(total - 1) < 1e-6);
   }
 });
+
+// ------------------------------------------------------------ 5C: path editing
+test("paths: join connects the nearest endpoints and flattens the seam", async () => {
+  const { joinPaths } = await import("../src/engine/paths");
+  const a = { nodes: [{ x: 0, y: 0, ix: 0, iy: 0, ox: 0, oy: 0 }, { x: 10, y: 0, ix: 2, iy: 0, ox: 2, oy: 0 }], closed: false };
+  const b = { nodes: [{ x: 20, y: 0, ix: 3, iy: 0, ox: 0, oy: 0 }, { x: 30, y: 0, ix: 0, iy: 0, ox: 0, oy: 0 }], closed: false };
+  const j = joinPaths(a, b);
+  assert.equal(j.nodes.length, 4);
+  assert.equal(j.closed, false);
+  assert.equal(j.nodes[1].ox, 0, "outgoing handle on the seam is flattened");
+  assert.equal(j.nodes[2].ix, 0, "incoming handle on the seam is flattened");
+  assert.deepEqual([j.nodes[0].x, j.nodes[3].x], [0, 30], "no endpoint is reversed when the nearest seam is end→start");
+});
+
+test("paths: split keeps both halves open and shares the split point", async () => {
+  const { splitPathAt } = await import("../src/engine/paths");
+  const nodes = [
+    { x: 0, y: 0, ix: 0, iy: 0, ox: 0, oy: 0 },
+    { x: 10, y: 10, ix: -2, iy: 0, ox: 2, oy: 0 },
+    { x: 20, y: 0, ix: 0, iy: 0, ox: 0, oy: 0 },
+  ];
+  const s = splitPathAt(nodes, 1)!;
+  assert.equal(s.a.nodes.length, 2);
+  assert.equal(s.b.nodes.length, 2);
+  assert.equal(s.a.closed || s.b.closed, false);
+  assert.deepEqual([s.a.nodes[1].x, s.b.nodes[0].x], [10, 10], "both halves start/end at the split point");
+  assert.equal(s.a.nodes[1].ox, 0);
+  assert.equal(s.b.nodes[0].ix, 0);
+  assert.equal(splitPathAt(nodes, 0), null, "cannot split at an end node");
+});
+
+test("paths: simplify removes anchors, straighten flattens handles", async () => {
+  const { simplifyPath, straightenPath, optimizePath, smoothHandles } = await import("../src/engine/paths");
+  const line = Array.from({ length: 21 }, (_, i) => ({ x: i * 5, y: 0, ix: 0, iy: 0, ox: 0, oy: 0 }));
+  const simple = simplifyPath(line, false, 1);
+  assert.ok(simple.nodes.length <= 3, `a straight line should collapse, got ${simple.nodes.length}`);
+  const flat = straightenPath(smoothHandles(line, false), false);
+  assert.ok(flat.nodes.every((n) => n.ix === 0 && n.iy === 0 && n.ox === 0 && n.oy === 0));
+  const opt = optimizePath(line, false);
+  assert.ok(opt.nodes.length <= 3, "collinear anchors are dropped");
+});
+
+test("paths: spiral is monotonic and stays inside its radius", async () => {
+  const { spiralNodes } = await import("../src/engine/paths");
+  const nodes = spiralNodes(50, 0.1, 3, 60);
+  assert.ok(nodes.length >= 60);
+  const radii = nodes.map((n) => Math.hypot(n.x, n.y));
+  assert.ok(radii[0] <= 6, "starts near the centre");
+  assert.ok(Math.abs(radii[radii.length - 1] - 50) < 1.5, "ends at the outer radius");
+  for (let i = 1; i < radii.length; i++) assert.ok(radii[i] >= radii[i - 1] - 0.5, "radius grows outward");
+});
+
+// ------------------------------------------------------------ 5E: text engine
+test("text: area text wraps to the box width", async () => {
+  const { wrapText } = await import("../src/engine/geometry");
+  // stand-in for canvas text metrics: 8px per character
+  const widthOf = (t: string) => t.length * 8;
+  const phrase = "one two three four five six seven eight nine ten";
+  assert.equal(wrapText(phrase, 1000, widthOf).length, 1, "wide box keeps one line");
+  const boxed = wrapText(phrase, 80, widthOf);
+  assert.ok(boxed.length >= 3, `narrow box wraps, got ${boxed.length} lines`);
+  assert.ok(boxed.every((l) => widthOf(l) <= 80), "no line overflows the box");
+  assert.equal(boxed.join(" ").split(/\s+/).length, phrase.split(" ").length, "no words lost");
+  const para = wrapText("first line\nsecond line", 500, widthOf);
+  assert.deepEqual(para, ["first line", "second line"], "explicit newlines are respected");
+});
+
+test("text: wrapping never loses words", async () => {
+  const { wrapText } = await import("../src/engine/geometry");
+  const widthOf = (s: string) => s.length * 8;
+  const lines = wrapText("alpha beta gamma delta", 80, widthOf);
+  assert.deepEqual(lines.join(" ").split(/\s+/), ["alpha", "beta", "gamma", "delta"]);
+  const long = wrapText("supercalifragilistic", 40, widthOf);
+  assert.ok(long.length > 1, "a single long word is broken");
+  assert.equal(long.join(""), "supercalifragilistic");
+});

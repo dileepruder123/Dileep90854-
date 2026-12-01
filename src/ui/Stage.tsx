@@ -305,11 +305,13 @@ export default function Stage() {
       ctx.stroke();
     }
 
-    // guides
+    // guides (locked guides are dashed)
     if (s.show.guides) {
-      ctx.strokeStyle = "#35d0ff";
       ctx.lineWidth = 1;
       for (const g of d.guides) {
+        const locked = s.viewOpts.guideLock || !!g.locked;
+        ctx.strokeStyle = locked ? "#7f8ea3" : "#35d0ff";
+        ctx.setLineDash(locked ? [6, 4] : []);
         ctx.beginPath();
         if (g.axis === "v") {
           const x = Math.round(ox + g.pos * z) + 0.5;
@@ -322,6 +324,7 @@ export default function Stage() {
         }
         ctx.stroke();
       }
+      ctx.setLineDash([]);
     }
 
     // camera frame + safe areas
@@ -745,6 +748,10 @@ export default function Stage() {
       const steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
       const major = steps.find((st) => st * z >= 60) ?? 5000;
       const minor = major / 5;
+      // ruler units: px is native, other units are converted at 96 dpi
+      const U = s.viewOpts.units;
+      const unitScale = U === "in" ? 96 : U === "cm" ? 96 / 2.54 : U === "mm" ? 96 / 25.4 : 1;
+      const label = (v: number) => (U === "px" ? String(Math.round(v)) : (v / unitScale).toFixed(U === "in" ? 2 : 1));
       ctx.font = "9px Inter, system-ui, sans-serif";
       ctx.fillStyle = "#8a8ea3";
       ctx.strokeStyle = "#555868";
@@ -760,7 +767,7 @@ export default function Stage() {
         ctx.stroke();
         if (isMajor) {
           ctx.textAlign = "left";
-          ctx.fillText(String(Math.round(v)), x + 2, 2);
+          ctx.fillText(label(v), x + 2, 2);
         }
       }
       const y0 = Math.floor(-oy / z / minor) * minor;
@@ -777,7 +784,7 @@ export default function Stage() {
           ctx.translate(2, y + 2);
           ctx.rotate(-Math.PI / 2);
           ctx.textAlign = "right";
-          ctx.fillText(String(Math.round(v)), 0, 0);
+          ctx.fillText(label(v), 0, 0);
           ctx.restore();
         }
       }
@@ -849,7 +856,7 @@ export default function Stage() {
     const style = { fill: s.fill, stroke: s.stroke, sw: s.sw };
     const t = s.toolOpts;
     if (dr.tool === "rect") return mkRect(cx, cy, w, hh, { ...style, r: t.radius });
-    if (dr.tool === "oval") return mkOval(cx, cy, w, hh, { ...style, inner: t.inner });
+    if (dr.tool === "oval") return mkOval(cx, cy, w, hh, { ...style, inner: t.inner, a0: t.ovalStart, a1: t.ovalEnd });
     if (dr.tool === "star") return mkStar(cx, cy, w, hh, { ...style, sides: t.sides, star: t.star, depth: t.depth });
     return null;
   }
@@ -1080,6 +1087,10 @@ export default function Stage() {
       for (const g of s.doc.guides) {
         const gs = g.axis === "v" ? s.view.ox + g.pos * s.view.zoom : s.view.oy + g.pos * s.view.zoom;
         if (Math.abs((g.axis === "v" ? sx : sy) - gs) < 4 && pick(p, 4, s) === null) {
+          if (s.viewOpts.guideLock || g.locked) {
+            A.toggleGuideLockById(g.id);
+            return;
+          }
           cap();
           beginGesture();
           drag.current = { t: "guide", id: g.id, axis: g.axis };

@@ -62,7 +62,7 @@ Status key: **Complete** = works end-to-end (saved, rendered, exported).
 | Select / subselect / transform / lasso / pen / pencil / brush / line / rect / oval / star / text / bucket / ink / eyedropper / eraser / hand / zoom | Complete | `Toolbar.tsx`, `Stage.tsx` |
 | Polygon lasso (touch or Alt=contain) / gradient transform handles / object selection | Complete | `Stage.tsx` lasso + grad drag, `Panels.tsx` gradient transform fields |
 | Invert / by-type / select-in-layer selection | Complete | `actions.invertSelection/selectByKind/selectAllOnActiveLayer/selectInPoly` |
-| Select-similar / lock / hide / isolate / group / paste-attributes | Missing → later phase | copy/paste/duplicate/arrange/align/distribute/flip exist |
+| Select-similar / group / ungroup / paste-attributes | Complete | `actions.selectSimilar/groupSelection/ungroupSelection/pasteAttributes` |
 | Rounded-rect corner radius, oval arc/inner, star sides/depth | Complete | `RectObj.r`, `OvalObj.a0/a1/inner`, `StarObj` |
 | Polyline / polygon / spiral / arc / donut as tools | Partial | only via star/oval params; no dedicated tools |
 | Object Drawing vs Merge Drawing | Complete | `doc.meta.mergeDrawing` toggle (Modify ▸ Merge Drawing Mode); drawn/brush shapes union with what they touch via `engine/boolean.ts` |
@@ -152,3 +152,10 @@ Preferences + Accessibility panels, new workspaces, and a node:test suite.
 WebGL, 3D/VR, SWF/ActionScript, MP4, PSD/AI stay **External** and are labelled as
 such in-app — never faked. Polygon booleans are implemented in-repo
 (`src/engine/boolean.ts`) and drive combine, merge drawing and stroke/fill expansion.
+| Path editing: join / split / simplify / smooth / straighten / optimise | Complete | `engine/paths.ts`, `mod.joinPaths`...`mod.optimizePath` |
+| Arc / donut / spiral shapes | Complete | Oval tool `A0`/`A1` + inner radius, `mod.spiral` |
+| Area (wrapping) text | Complete | `TextObj.boxW`, `wrapText`, Properties Wrap field |
+| Text on path | Complete | `TextObj.pathNodes`, `drawTextOnPath`, `mod.textOnPath` |
+| Colour: HSV / RGB / alpha / HEX / recent / palettes | Complete | `ColorPicker`, `recentColors`, `importSwatches` |
+| Stage view params (pasteboard, snap px, units, quality, guide lock) | Complete | `ViewOpts`, `ViewPanel`, `Stage` |
+| Bitmap/pattern fills, variable-width strokes, polygon-lasso & pivot tools | Missing -> later phase | honest gap |

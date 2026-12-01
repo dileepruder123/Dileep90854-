@@ -95,27 +95,64 @@ exporters (spritesheet, editable HTML5) ──► Export modal
 - Honest boundaries: "fade" is a dip-from-black (no cross-fade of two live
   scenes); exports use the document frame rate when a scene overrides fps.
 
-### Part B — Professional stage / viewport — next
-Zoom %, pan, rulers, guides + snapping, grid, smart guides, safe areas and camera
-overlay already exist; remaining: extended pasteboard parameters, pasteboard
-colour, guide locking, per-guide visibility, snap tolerance UI, stage overlays and
-outline/wireframe view quality controls.
+### Part B — Professional stage / viewport — COMPLETE
+- `store.ViewOpts` (persisted): pasteboard colour, snap tolerance in screen px,
+  view quality (`full` / `outline`), global guide lock, ruler units, guides on/off.
+- `Stage`: pasteboard colour, unit-aware ruler labels (px / in / cm / mm), snap
+  tolerance driven by preferences, outline (wireframe) view via `forceOutline`,
+  selection-fit (`fitSelectionView`) and `centerStage`, locked guides drawn dashed
+  and click-to-unlock, per-guide `locked` flag honoured by move/remove/clear.
+- New **View** panel (Panel2 → View): zoom %, fit stage / fit selection / centre,
+  pasteboard + stage background, grid size/colour, snap px, units, quality,
+  overlay toggles (rulers, grid, guides, snapping, camera frame, safe areas,
+  skeleton), guide lock. Commands: `view.fitSelection` (Ctrl+2), `view.center`,
+  `view.outlineView`, `view.guideLock`; View ▸ Stage settings… menu entry.
+- Already present and unchanged: infinite scroll area around the stage, zoom
+  (wheel/Ctrl), pan (space/hand/wheel), rulers, draggable guides, grid, snapping
+  to grid/guides/objects, smart-guide lines, selection boxes + transform handles,
+  rotation/pivot handles, camera frame, safe areas, HiDPI rendering.
 
-### Part C — Drawing & vector tools — partially present
-Exists: selection/subselection/lasso-by-polygon, free transform, gradient
-transform, zoom/hand, rect/oval/star/polygon/line/pen/pencil/brush/bucket/ink
-bottle/eyedropper/eraser, Bézier handle editing, boolean ops, merge drawing, trace.
-Remaining: group/ungroup, select-similar/select-by-fill, paste attributes,
-break-apart parity details, arc/donut/spiral presets, polygon-lasso UI, pivot and
-bitmap-selection tools.
+### Part C — Drawing & vector tools — largely complete
+- **Group / Ungroup** (`mod.group` Ctrl+G, `mod.ungroup` Ctrl+Shift+G): grouping
+  wraps the selection in a graphic symbol instance (the document's real container),
+  ungroup breaks it back into loose objects with world transforms applied.
+- **Select similar** (`edit.selectSimilar`): matches kind + fill + stroke across
+  visible unlocked objects.
+- **Paste attributes** (`mod.pasteAttributes` Ctrl+Shift+V): copies fill, stroke,
+  width, alpha, blend and the effect stack onto the selection.
+- **`src/engine/paths.ts`**: `joinPaths` (nearest-endpoint join with flat seam),
+  `splitPathAt`, `simplifyPath` (RDP + re-smoothing), `smoothHandles`,
+  `straightenPath`, `optimizePath`, `spiralNodes`; wired to `mod.joinPaths`,
+  `mod.splitPath`, `mod.simplifyPath`, `mod.smoothPath`, `mod.straightenPath`,
+  `mod.optimizePath`, `mod.closePath` and `mod.spiral` (Insert menu).
+- Oval tool gained arc/donut controls: `A0`/`A1` start-end angles plus quick
+  Ellipse / Arc / Donut presets (inner radius already existed).
+- Brush panel reports real input capability: with no pressure-capable device it
+  states that strokes stay constant-width instead of faking pressure.
+- Remaining: polygon-lasso tool button, dedicated pivot tool, bitmap selection
+  tool, per-corner rectangle radii.
 
-### Part D — Colour / fill / stroke — mostly present
-RGB/HSL/HSV/HEX picker, swatches, gradients with on-stage handles, dash/cap/join,
-fill+stroke independence all exist. Remaining: palette import/export, named colour
-sets, bitmap/pattern fills, gradient repeat modes, variable-width strokes.
+### Part D — Colour / fill / stroke — largely complete
+- Colour picker now exposes **HSV** (H/S/V fields), **RGB**, **alpha**, a typed
+  **HEX** field and the existing saturation/value pad + hue/alpha sliders.
+- **Recent colours** (12, persisted) appear under the picker and are fed by
+  `applyFill` / `applyStroke`.
+- **Palette import/export**: `importSwatches` (validated hex list, merge or replace)
+  and JSON export in the Swatches panel.
+- Gradients stay fully editable on stage (centre/size handles, stops, angle);
+  dash/cap/join/miter, fill and stroke independence already existed.
+- Remaining: bitmap/pattern fills, gradient repeat modes, variable-width strokes,
+  named colour sets.
 
-### Part E — Text & typography — missing
-Area (wrapping) text boxes and text-on-path are not implemented yet.
+### Part E — Text & typography — COMPLETE
+- **Area text**: `TextObj.boxW` wraps words to a pixel width (`wrapText` in
+  `engine/geometry.ts`, word-aware, breaks over-long words, keeps explicit
+  newlines); Properties gained a Wrap field and `mod.textBox` command.
+- **Text on path**: `TextObj.pathNodes / pathOffset / pathSided`. `mod.textOnPath`
+  copies the selected path into the text's local space and removes the path object;
+  `drawTextOnPath` places each glyph on the tangent (left or right side, start
+  offset), and `mod.detachText` undoes it.
+- Text break-apart, tracking, leading, alignment, underline/strike already existed.
 
 ## Phase 5b — Camera & visual systems (slices in this build)
 - Camera state in doc + `RenderOpts.camera` transform + Camera panel + keyframeable

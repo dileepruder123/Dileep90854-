@@ -9,9 +9,10 @@ import {
   selectedPlaced, set, toast, undo, redo, type ToolId,
 } from "./store";
 import {
-  apply, boundsOfObjs, decompose, localBounds, measureText, mul, objMatrix, pointInPoly, rectsIntersect, shapeToNodes,
+  apply, boundsOfObjs, decompose, invert, localBounds, measureText, mul, objMatrix, pointInPoly, rectsIntersect, shapeToNodes,
   worldAABB, worldCorners, type Pt, type Rect,
 } from "./engine/geometry";
+import { joinPaths, optimizePath, simplifyPath, smoothHandles, splitPathAt, spiralNodes, straightenPath } from "./engine/paths";
 import {
   clearKeyframe, createTween, cutRange, editableKeyframe, insertFrames, insertKeyframe, keyAt,
   nextAdjacent, removeFrames, resolveLayer, sortKeys, timelineLength,
@@ -304,8 +305,17 @@ export function flip(axis: "h" | "v") {
 }
 
 // style application
+/** Remember a colour in the recent list (newest first, max 12). */
+export function pushRecentColor(c: string) {
+  if (!c) return;
+  const list = [c, ...getState().recentColors.filter((x) => x !== c)].slice(0, 12);
+  set({ recentColors: list });
+  try { localStorage.setItem("anistudio:recent", JSON.stringify(list)); } catch { /* quota */ }
+}
+
 export function applyFill(fill: Fill) {
   set({ fill });
+  if (typeof fill === "string") pushRecentColor(fill);
   updateSelected("Fill", (o) => {
     if (o.kind === "text") {
       if (typeof fill === "string") o.color = fill;
@@ -314,6 +324,7 @@ export function applyFill(fill: Fill) {
 }
 export function applyStroke(stroke: string | null) {
   set({ stroke });
+  if (stroke) pushRecentColor(stroke);
   updateSelected("Stroke", (o) => {
     if (isShape(o)) o.stroke = stroke;
   });
@@ -1112,21 +1123,34 @@ export function addGuide(axis: "h" | "v", pos: number): string {
   return id;
 }
 export function moveGuide(id: string, pos: number) {
+  if (guideLocked(id)) return;
   mutate("Move Guide", (d) => {
     const g = d.guides.find((x) => x.id === id);
     if (g) g.pos = pos;
   });
 }
 export function removeGuide(id: string) {
+  if (guideLocked(id)) return;
   mutate("Remove Guide", (d) => {
     d.guides = d.guides.filter((g) => g.id !== id);
   });
 }
 export function clearGuides() {
+  if (getState().viewOpts.guideLock) return toast("Unlock the guides first");
   mutate("Clear Guides", (d) => {
     d.guides = [];
   });
 }
+/** Replace/merge the document palette from a list of hex colours. */
+export function importSwatches(list: string[], merge = true) {
+  const clean = list.filter((c) => typeof c === "string" && /^#([0-9a-f]{3,8})$/i.test(c.trim())).map((c) => c.trim());
+  if (!clean.length) return toast("No usable colours in that palette");
+  mutate("Import Palette", (d) => {
+    d.swatches = merge ? [...new Set([...d.swatches, ...clean])] : clean;
+  });
+  toast(`Palette: ${clean.length} colour${clean.length === 1 ? "" : "s"} ${merge ? "added" : "loaded"}`);
+}
+
 export function addSwatch(c: string) {
   mutate("Add Swatch", (d) => {
     if (!d.swatches.includes(c)) d.swatches.push(c);
@@ -1148,8 +1172,53 @@ export function zoomBy(f: number) {
   setZoom(getState().view.zoom * f);
 }
 export function fitView() {
-  set((s) => ({ fitTick: s.fitTick + 1 }));
+  set((s) => ({ fitTick: s.fitTick + 1, fitMode: "stage" }));
 }
+
+export function fitSelectionView() {
+  if (!getState().selIds.length) return fitView();
+  set((st) => ({ fitTick: st.fitTick + 1, fitMode: "selection" }));
+}
+
+/** Put the stage back in the middle of the viewport without changing zoom. */
+export function centerStage() {
+  const v = getState().view;
+  const d = getState().doc;
+  set({ fitMode: "stage", view: { zoom: v.zoom, ox: (stageSize.w - d.w * v.zoom) / 2, oy: (stageSize.h - d.h * v.zoom) / 2 } });
+}
+
+export function toggleOutlineView() {
+  const q = getState().viewOpts.quality;
+  set({ viewOpts: { ...getState().viewOpts, quality: q === "outline" ? "full" : "outline" } });
+}
+
+export function toggleGuideLock() {
+  const locked = !getState().viewOpts.guideLock;
+  set({ viewOpts: { ...getState().viewOpts, guideLock: locked } });
+  toast(locked ? "Guides locked" : "Guides unlocked");
+}
+
+/** Lock/unlock one guide so only that one stops moving. */
+export function toggleGuideLockById(id: string) {
+  mutate("Lock Guide", (d) => {
+    const g = d.guides.find((x) => x.id === id);
+    if (g) g.locked = !g.locked;
+  });
+}
+
+export function setGrid(size: number, color?: string) {
+  mutate("Grid Settings", (d) => {
+    d.grid = { size: Math.max(2, Math.round(size)), color: color ?? d.grid.color };
+  });
+}
+
+export function guideLocked(id: string): boolean {
+  const s = getState();
+  if (s.viewOpts.guideLock) return true;
+  return !!s.doc.guides.find((g) => g.id === id)?.locked;
+}
+
+
 
 // ------------------------------------------------------------------ media import
 function readFile(f: File): Promise<string> {
@@ -1274,5 +1343,262 @@ export function renameMedia(id: string, name: string) {
   if (!name.trim()) return;
   mutate("Rename Media", (d) => {
     if (d.media[id]) d.media[id].name = name.trim();
+  });
+}
+
+// ------------------------------------------------------------------ grouping
+let groupCounter = 0;
+
+/**
+ * Group: wrap the selection in a graphic symbol instance. Symbols are the
+ * document's real containers (they render, export, nest and edit in place), so a
+ * group behaves like a nested movie with its own transform, alpha and blend.
+ */
+export function groupSelection() {
+  const s = getState();
+  if (selectedObjs(s).length < 2) return toast("Select two or more objects to group");
+  groupCounter += 1;
+  const existing = Object.values(s.doc.symbols).filter((sym) => /^Group \d+$/.test(sym.name)).length;
+  convertToSymbol(`Group ${existing + 1 || groupCounter}`, "graphic", [0.5, 0.5]);
+}
+
+/** Ungroup: expand a selected symbol instance back into loose objects. */
+export function ungroupSelection() {
+  const s = getState();
+  const sel = selectedObjs(s);
+  if (!sel.length) return;
+  if (!sel.every((o) => o.kind === "symbol")) return toast("Ungroup needs a group (symbol instance) selected");
+  breakApart();
+  toast("Ungrouped");
+}
+
+// ------------------------------------------------------------ selection helpers
+function paintKey(o: Obj): string {
+  const shape = o as Obj & { fill?: unknown; stroke?: string | null; sw?: number };
+  return JSON.stringify([shape.fill ?? null, shape.stroke ?? null, shape.sw ?? 0]);
+}
+
+/**
+ * Select every object that shares the first selected object's fill and stroke.
+ * Scoped to visible objects on the current timeline frame.
+ */
+export function selectSimilar() {
+  const s = getState();
+  const first = selectedObjs(s)[0];
+  if (!first) return toast("Select an object first");
+  const key = paintKey(first);
+  const ids: string[] = [];
+  for (const p of resolvedAll(s)) {
+    if (!p.layer.visible || p.layer.locked) continue;
+    if (p.obj.kind !== first.kind) continue;
+    if (paintKey(p.obj) === key) ids.push(p.obj.id);
+  }
+  selectIds(ids);
+  toast(`${ids.length} similar object${ids.length === 1 ? "" : "s"} selected`);
+}
+
+/** Paste the copied object's appearance (fill, stroke, alpha, effects) onto the selection. */
+export function pasteAttributes() {
+  const s = getState();
+  const src = s.clipObjs[0];
+  if (!src) return toast("Copy an object first");
+  const ids = new Set(s.selIds);
+  if (!ids.size) return toast("Select what should receive the attributes");
+  const paint = (o: Obj) => {
+    const from = src as Obj & Record<string, unknown>;
+    const to = o as Obj & Record<string, unknown>;
+    for (const k of ["fill", "stroke", "sw", "strokeStyle", "alpha", "blend", "filters", "tint", "tintAmt", "bright", "blur", "shBlur", "shDist", "shAngle", "shColor", "glow", "glowColor"]) {
+      if (k in from) to[k] = structuredClone(from[k]);
+    }
+    void paintKey;
+  };
+  mutateLayers("Paste Attributes", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      for (const o of kf.objs) if (ids.has(o.id)) paint(o);
+    }
+  });
+  toast("Attributes pasted");
+}
+
+// ------------------------------------------------------------- path node edits
+function selectedPaths(): PathObj[] {
+  return selectedObjs(getState()).filter((o): o is PathObj => o.kind === "path");
+}
+
+function editPathNodes(label: string, fn: (o: PathObj) => Partial<PathObj> | null) {
+  const ids = new Set(selectedPaths().map((o) => o.id));
+  if (!ids.size) return toast("Select a path first");
+  const s = getState();
+  mutateLayers(label, (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      for (const o of kf.objs) {
+        if (o.kind !== "path" || !ids.has(o.id)) continue;
+        const patch = fn(o);
+        if (patch) Object.assign(o, patch);
+      }
+    }
+  });
+}
+
+export function joinSelectedPaths() {
+  const paths = selectedPaths();
+  if (paths.length < 2) return toast("Select two open paths to join");
+  if (paths.some((p) => p.closed)) return toast("Only open paths can be joined");
+  const [a, b] = paths;
+  const joined = joinPaths({ nodes: a.nodes, closed: false }, { nodes: b.nodes, closed: false });
+  const s = getState();
+  mutateLayers("Join Paths", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      const target = kf.objs.find((o) => o.id === a.id);
+      if (!target || target.kind !== "path") continue;
+      target.nodes = joined.nodes;
+      target.closed = false;
+      kf.objs = kf.objs.filter((o) => o.id !== b.id);
+    }
+  });
+  selectIds([a.id]);
+  toast("Paths joined");
+}
+
+export function splitSelectedPath() {
+  const paths = selectedPaths();
+  if (paths.length !== 1) return toast("Select one open path");
+  const p = paths[0];
+  if (p.closed) return toast("Split needs an open path");
+  const mid = Math.floor(p.nodes.length / 2);
+  const parts = splitPathAt(p.nodes, mid);
+  if (!parts) return toast("That path is too short to split");
+  const s = getState();
+  const newId = uid();
+  mutateLayers("Split Path", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      const target = kf.objs.find((o) => o.id === p.id);
+      if (!target || target.kind !== "path") continue;
+      target.nodes = parts.a.nodes;
+      const second = { ...structuredClone(target), id: newId, nodes: parts.b.nodes };
+      kf.objs.push(second as PathObj);
+    }
+  });
+  selectIds([p.id, newId]);
+  toast("Path split");
+}
+
+export function simplifySelectedPath(tolerance = 1.5) {
+  editPathNodes("Simplify Path", (o) => {
+    const r = simplifyPath(o.nodes, !!o.closed, tolerance);
+    return { nodes: r.nodes, closed: r.closed };
+  });
+}
+
+export function smoothSelectedPath() {
+  editPathNodes("Smooth Path", (o) => ({ nodes: smoothHandles(o.nodes, !!o.closed) }));
+}
+
+export function straightenSelectedPath() {
+  editPathNodes("Straighten Path", (o) => straightenPath(o.nodes, !!o.closed));
+}
+
+export function optimizeSelectedPath() {
+  editPathNodes("Optimise Path", (o) => optimizePath(o.nodes, !!o.closed));
+}
+
+/** Closed/open toggle for the pen tool's result. */
+export function togglePathClosed() {
+  editPathNodes("Close Path", (o) => ({ closed: !o.closed }));
+}
+
+/** Drop a procedural spiral on the stage. */
+export function addSpiral(radius = 60, turns = 3) {
+  const s = getState();
+  const nodes = spiralNodes(radius, 0.08, turns, 120);
+  const p = mkPath(s.doc.w / 2, s.doc.h / 2, nodes, false, { stroke: s.stroke ?? "#1b1b1f", sw: s.sw, fill: null });
+  const layer = activeLayer(s);
+  if (!layer || layer.type === "audio") return toast("Select a drawing layer first");
+  mutateLayers("Spiral", (layers) => {
+    for (const l of layers) {
+      if (l.id !== layer.id) continue;
+      editableKeyframe(l, s.frame).objs.push(p);
+    }
+  });
+  selectIds([p.id]);
+}
+
+// ---------------------------------------------------------------- typography
+/** Turn the selected text into area text (wrap to a pixel width). */
+export function setTextBoxWidth(width: number) {
+  const ids = new Set(selectedObjs(getState()).filter((o) => o.kind === "text").map((o) => o.id));
+  if (!ids.size) return toast("Select a text object");
+  const s = getState();
+  mutateLayers("Text Box", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      for (const o of kf.objs) if (ids.has(o.id) && o.kind === "text") o.boxW = width > 4 ? width : undefined;
+    }
+  });
+}
+
+/**
+ * Text on path: attach the selected text to the selected path's outline. The
+ * outline is copied into the text object (in the text's local space), so the
+ * result survives retiming, copying and symbol nesting.
+ */
+export function textOnPath() {
+  const s = getState();
+  const sel = selectedObjs(s);
+  const text = sel.find((o): o is Extract<Obj, { kind: "text" }> => o.kind === "text");
+  const path = sel.find((o): o is PathObj => o.kind === "path");
+  if (!text || !path) return toast("Select one text object and one path");
+  const toText = invert(objMatrix(text));
+  const nodes = path.nodes.map((n) => {
+    const a = apply(objMatrix(path), n.x, n.y);
+    const i = apply(objMatrix(path), n.x + n.ix, n.y + n.iy);
+    const o = apply(objMatrix(path), n.x + n.ox, n.y + n.oy);
+    const la = toText ? apply(toText, a[0], a[1]) : a;
+    const li = toText ? apply(toText, i[0], i[1]) : i;
+    const lo = toText ? apply(toText, o[0], o[1]) : o;
+    return { x: la[0], y: la[1], ix: li[0] - la[0], iy: li[1] - la[1], ox: lo[0] - la[0], oy: lo[1] - la[1] };
+  });
+  const pathId = path.id;
+  mutateLayers("Text on Path", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      for (const o of kf.objs) {
+        if (o.id !== text.id || o.kind !== "text") continue;
+        o.pathNodes = nodes;
+        o.pathOffset = 0;
+        o.boxW = undefined;
+      }
+      kf.objs = kf.objs.filter((o) => o.id !== pathId);
+    }
+  });
+  selectIds([text.id]);
+  toast("Text attached to the path");
+}
+
+/** Detach text from its path (keeps the glyphs, drops the outline). */
+export function detachTextFromPath() {
+  const ids = new Set(selectedObjs(getState()).filter((o) => o.kind === "text").map((o) => o.id));
+  if (!ids.size) return toast("Select a text object");
+  const s = getState();
+  mutateLayers("Detach Text", (layers) => {
+    for (const l of layers) {
+      if (l.type === "audio") continue;
+      const kf = editableKeyframe(l, s.frame);
+      for (const o of kf.objs) {
+        if (o.kind !== "text" || !ids.has(o.id)) continue;
+        delete o.pathNodes;
+        delete o.pathOffset;
+      }
+    }
   });
 }

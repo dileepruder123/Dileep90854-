@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Clapperboard, Download, Redo2, Undo2 } from "lucide-react";
-import { set, useStore, isDirty } from "../store";
+import { getState, set, useStore, isDirty } from "../store";
 import { applyWorkspace, COMMANDS, comboFor, runCmd, WORKSPACE_NAMES } from "../commands";
 import { cx, IconBtn } from "./common";
 
@@ -59,19 +59,22 @@ export default function MenuBar() {
     ],
     Edit: [
       c("edit.undo", { disabled: histIdx <= 0 }), c("edit.redo", { disabled: histIdx >= histLen - 1 }), SEP,
-      c("edit.cut", { disabled: !hasSel }), c("edit.copy", { disabled: !hasSel }), c("edit.paste", { disabled: !hasClip }), c("edit.pasteInPlace", { disabled: !hasClip }),
+      c("edit.cut", { disabled: !hasSel }), c("edit.copy", { disabled: !hasSel }), c("edit.paste", { disabled: !hasClip }), c("edit.pasteInPlace", { disabled: !hasClip }), c("mod.pasteAttributes", { disabled: !hasClip || !hasSel }),
       c("edit.duplicate", { disabled: !hasSel }), c("edit.delete", { disabled: !hasSel }), SEP,
-      c("edit.selectAll"), c("edit.deselect"), SEP,
-      c("edit.selectInvert"), c("edit.selectLayer"),
+      c("edit.selectAll"), c("edit.deselect"), c("edit.selectInvert"), c("edit.selectSimilar", { disabled: !hasSel }), SEP,
+      c("mod.group", { disabled: !hasSel }), c("mod.ungroup", { disabled: !hasSel }), SEP,
+      c("edit.selectLayer"),
       c("edit.selectShapes"), c("edit.selectPaths"), c("edit.selectText"), c("edit.selectBitmaps"), c("edit.selectSymbols"), SEP,
       c("edit.shortcuts"), c("edit.prefs"),
     ],
     View: [
-      c("view.zoomIn"), c("view.zoomOut"), c("view.100"), c("view.fit"), SEP,
+      c("view.zoomIn"), c("view.zoomOut"), c("view.100"), c("view.fit"), c("view.fitSelection"), c("view.center"), SEP,
+      c("view.outlineView"), c("view.guideLock"), SEP,
       c("view.rulers", { checked: show.rulers }), c("view.grid", { checked: show.grid }), c("view.guides", { checked: show.guides }), SEP,
       c("view.snapGrid", { checked: show.snapGrid }), c("view.snapGuides", { checked: show.snapGuides }), c("view.snapObjects", { checked: show.snapObjects }), SEP,
       c("view.camera", { checked: show.camera }), c("view.bones", { checked: show.bones }), c("view.safe", { checked: show.safe }), SEP,
-      c("view.clearGuides"),
+      c("view.clearGuides"), SEP,
+      { label: "Stage settings…", onClick: () => { set({ ws: { ...getState().ws, showPanel2: true, tab2: "view" } }); } },
     ],
     Insert: [
       c("ins.newSymbol"), c("mod.convert"), SEP,
@@ -80,10 +83,13 @@ export default function MenuBar() {
       c("tl.motion"), c("tl.classic"), c("tl.shape"), c("tl.propKey"), c("tl.removeTween"), SEP,
       c("tl.bake"), c("tl.reverse"), SEP,
       c("tl.linearCurve"), c("tl.smoothCurve"), c("tl.autoHints"), SEP,
-      c("ins.camera"), c("ins.bone"),
+      c("ins.camera"), c("ins.bone"), c("mod.spiral"),
     ],
     Modify: [
       c("mod.convert"), c("mod.breakApart"), SEP,
+      c("mod.joinPaths"), c("mod.splitPath"), c("mod.closePath"), SEP,
+      c("mod.simplifyPath"), c("mod.smoothPath"), c("mod.straightenPath"), c("mod.optimizePath"), SEP,
+      c("mod.textBox"), c("mod.textOnPath"), c("mod.detachText"), SEP,
       c("mod.union"), c("mod.subtract"), c("mod.intersect"), c("mod.exclude"), SEP,
       c("mod.strokeToFill"), c("mod.expandFill"), c("mod.contractFill"), SEP,
       c("mod.mergeDrawing", { checked: mergeDrawing }), SEP,

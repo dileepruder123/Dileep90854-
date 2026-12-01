@@ -8,7 +8,7 @@ import * as A from "../actions";
 import { beginGesture, endGesture, getState, jumpHistory, selectedObjs, set, toast, useStore } from "../store";
 import { hex6, parseColor, toHex, withAlpha } from "../engine/color";
 import type { Fill, Gradient } from "../model/types";
-import { Btn, Check, ColorField, IconBtn, NumField, Row, cx } from "./common";
+import { Btn, Check, ColorField, IconBtn, NumField, Row, Select, cx } from "./common";
 import { downloadBlob } from "../io/project";
 import { pickFile } from "../commands";
 
@@ -98,10 +98,29 @@ function ColorPicker({ value, onChange }: { value: string; onChange: (c: string)
         />
       </div>
       <div className="grid grid-cols-4 gap-1.5">
+        <NumField label="H" value={Math.round(hsv[0])} min={0} max={360} decimals={0} onChange={(v) => emit(v, hsv[1], hsv[2])} />
+        <NumField label="S" suffix="%" value={Math.round(hsv[1] * 100)} min={0} max={100} decimals={0} onChange={(v) => emit(hsv[0], v / 100, hsv[2])} />
+        <NumField label="V" suffix="%" value={Math.round(hsv[2] * 100)} min={0} max={100} decimals={0} onChange={(v) => emit(hsv[0], hsv[1], v / 100)} />
+        <NumField label="A" value={Math.round(a * 100)} min={0} max={100} decimals={0} onChange={(v) => onChange(withAlpha(value, v))} />
+      </div>
+      <div className="grid grid-cols-4 gap-1.5">
         <NumField label="R" value={Math.round(r)} min={0} max={255} decimals={0} onChange={(v) => onChange(toHex(v, g, b, a))} />
         <NumField label="G" value={Math.round(g)} min={0} max={255} decimals={0} onChange={(v) => onChange(toHex(r, v, b, a))} />
         <NumField label="B" value={Math.round(b)} min={0} max={255} decimals={0} onChange={(v) => onChange(toHex(r, g, v, a))} />
         <NumField label="A" value={Math.round(a * 100)} min={0} max={100} decimals={0} onChange={(v) => onChange(withAlpha(value, v / 100))} />
+      </div>
+      <div className="flex items-center gap-1.5">
+        <span className="w-6 shrink-0 text-[10px] text-ink-400">HEX</span>
+        <input
+          value={hex6(value).toUpperCase()}
+          onChange={(e) => {
+            const raw = e.target.value.trim();
+            if (/^#?[0-9a-f]{6}$/i.test(raw)) onChange(withAlpha(raw.startsWith("#") ? raw : `#${raw}`, a));
+          }}
+          className="h-6 min-w-0 flex-1 rounded border border-ink-700 bg-ink-900 px-1.5 font-mono text-[11px] outline-none focus:border-accent"
+          spellCheck={false}
+        />
+        <span className="text-[10px] text-ink-500">{Math.round(a * 100)}%</span>
       </div>
       <ColorField value={value} onChange={onChange} alpha />
     </div>
@@ -241,7 +260,29 @@ export function ColorPanel() {
         ))}
       </div>
       {kind === "solid" && <ColorPicker value={value as string} onChange={apply} />}
+      <RecentColors onPick={apply} />
       {(kind === "linear" || kind === "radial") && <GradientEditor g={value as Gradient} onChange={apply} />}
+    </div>
+  );
+}
+
+function RecentColors({ onPick }: { onPick: (c: string) => void }) {
+  const recent = useStore((s) => s.recentColors);
+  if (!recent.length) return null;
+  return (
+    <div className="space-y-1">
+      <div className="text-[10px] uppercase tracking-wide text-ink-400">Recent</div>
+      <div className="flex flex-wrap gap-1">
+        {recent.map((c, i) => (
+          <button
+            key={`${c}-${i}`}
+            title={c}
+            onClick={() => onPick(c)}
+            className="h-4 w-4 rounded border border-ink-600"
+            style={{ background: c }}
+          />
+        ))}
+      </div>
     </div>
   );
 }
@@ -387,3 +428,94 @@ export function HistoryPanel() {
   );
 }
 
+
+// ------------------------------------------------------------ stage / viewport
+export function ViewPanel() {
+  const viewOpts = useStore((s) => s.viewOpts);
+  const view = useStore((s) => s.view);
+  const show = useStore((s) => s.show);
+  const doc = useStore((s) => s.doc);
+  const setOpt = (patch: Partial<typeof viewOpts>) => set({ viewOpts: { ...viewOpts, ...patch } });
+  const togg = (k: keyof typeof show) => set({ show: { ...show, [k]: !show[k] } });
+  const swatch = (value: string, onChange: (c: string) => void, label: string) => (
+    <label className="flex items-center gap-1 text-[10px] text-ink-400">
+      {label}
+      <input
+        type="color"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-5 w-8 rounded border border-ink-700 bg-ink-900"
+      />
+    </label>
+  );
+  return (
+    <div className="flex h-full min-h-0 flex-col text-[11px] text-ink-200">
+      <div className="border-b border-ink-700 px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-400">
+        Stage &amp; viewport
+      </div>
+      <div className="min-h-0 flex-1 space-y-2 overflow-auto p-2">
+        <NumField
+          label="Zoom %"
+          value={Math.round(view.zoom * 100)}
+          min={5}
+          max={3200}
+          decimals={0}
+          onChange={(v) => A.setZoom(v / 100, A.stageSize.w / 2, A.stageSize.h / 2)}
+        />
+        <Row>
+          <Btn onClick={() => A.fitView()}>Fit stage</Btn>
+          <Btn onClick={() => A.fitSelectionView()}>Fit selection</Btn>
+          <Btn variant="ghost" onClick={() => A.centerStage()}>Centre</Btn>
+        </Row>
+        <Row>
+          {swatch(viewOpts.pasteboard, (c) => setOpt({ pasteboard: c }), "pasteboard")}
+          {swatch(doc.bg, (c) => A.setDocProps({ bg: c }), "stage bg")}
+        </Row>
+        <Row>
+          <NumField
+            label="grid"
+            value={doc.grid.size}
+            min={2}
+            max={400}
+            decimals={0}
+            onChange={(v) => A.setGrid(v)}
+          />
+          {swatch(doc.grid.color, (c) => A.setGrid(doc.grid.size, c), "grid")}
+        </Row>
+        <Row>
+          <NumField label="snap px" value={viewOpts.snapTol} min={1} max={60} decimals={0} onChange={(v) => setOpt({ snapTol: v })} />
+          <Select
+            value={viewOpts.units}
+            onChange={(v) => setOpt({ units: v as typeof viewOpts.units })}
+            options={[{ v: "px", l: "px" }, { v: "in", l: "in" }, { v: "cm", l: "cm" }, { v: "mm", l: "mm" }]}
+            className="w-20"
+          />
+        </Row>
+        <Select
+          value={viewOpts.quality}
+          onChange={(v) => setOpt({ quality: v as typeof viewOpts.quality })}
+          options={[{ v: "full", l: "Quality: full colour" }, { v: "outline", l: "Quality: outline (wireframe)" }]}
+        />
+        <div className="grid grid-cols-2 gap-1">
+          {([
+            ["rulers", "Rulers"], ["grid", "Grid"], ["guides", "Guides"], ["snapGrid", "Snap grid"],
+            ["snapGuides", "Snap guides"], ["snapObjects", "Snap objects"], ["camera", "Camera frame"],
+            ["safe", "Safe areas"], ["bones", "Skeleton"],
+          ] as [keyof typeof show, string][]).map(([k, label]) => (
+            <Btn key={k} variant="ghost" active={!!show[k]} onClick={() => togg(k)} className="justify-start text-[10px]">
+              {label}
+            </Btn>
+          ))}
+        </div>
+        <Row>
+          <Btn variant="ghost" active={viewOpts.quality === "outline"} onClick={A.toggleOutlineView}>Outline view</Btn>
+          <Btn variant="ghost" active={viewOpts.guideLock} onClick={A.toggleGuideLock}>Lock guides</Btn>
+        </Row>
+        <div className="rounded bg-ink-850 p-2 text-[10px] leading-relaxed text-ink-400">
+          {doc.guides.length} guide{doc.guides.length === 1 ? "" : "s"} · drag off the rulers to add, double-click to lock, drag back to remove.
+          Snap tolerance is measured in screen pixels, so it feels the same at every zoom.
+        </div>
+      </div>
+    </div>
+  );
+}

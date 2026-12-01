@@ -177,6 +177,10 @@ export interface TextObj extends BaseObj {
   maxChars?: number; // input text (0 = unlimited)
   password?: boolean; // input text
   variable?: string; // dynamic/input variable name
+  boxW?: number; // area text: wrap width (0/undefined = auto width)
+  pathNodes?: PathNode[]; // text-on-path: glyphs follow this outline
+  pathOffset?: number; // 0..1 start offset along the path
+  pathSided?: "left" | "right"; // which side of the path the text sits on
 }
 export interface SymObj extends BaseObj {
   kind: "symbol";

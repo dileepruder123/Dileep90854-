@@ -16,6 +16,8 @@ export type ToolId =
 
 export interface ToolOpts {
   radius: number;
+  ovalStart: number;
+  ovalEnd: number;
   sides: number;
   star: boolean;
   depth: number;
@@ -47,7 +49,7 @@ export interface Workspace {
   tab1: "properties" | "library";
   tab2:
     | "color" | "swatches" | "align" | "transform" | "history" | "scenes"
-    | "motion" | "rig" | "camera" | "frames" | "filters" | "scripts" | "warp" | "lipsync" | "trace" | "a11y";
+    | "motion" | "rig" | "camera" | "frames" | "filters" | "scripts" | "warp" | "lipsync" | "trace" | "a11y" | "view";
 }
 
 export const WORKSPACES: Record<string, Workspace> = {
@@ -61,6 +63,15 @@ export const WORKSPACES: Record<string, Workspace> = {
   "Motion Graphics": { timelineH: 340, rightW: 300, showTimeline: true, showRight: true, showTools: true, showPanel2: true, tab1: "library", tab2: "motion" },
   Audio: { timelineH: 300, rightW: 280, showTimeline: true, showRight: true, showTools: true, showPanel2: true, tab1: "properties", tab2: "lipsync" },
 };
+
+export interface ViewOpts {
+  pasteboard: string; // colour behind the stage
+  snapTol: number; // snapping distance in screen pixels
+  quality: "full" | "outline"; // full colour vs outline (wireframe) view
+  guideLock: boolean; // block dragging/clearing all guides
+  units: "px" | "in" | "cm" | "mm"; // ruler units
+  showGuides: boolean;
+}
 
 export interface S {
   screen: "start" | "editor";
@@ -87,6 +98,8 @@ export interface S {
   onion: { on: boolean; before: number; after: number; outline: boolean };
   view: { zoom: number; ox: number; oy: number };
   fitTick: number;
+  fitMode: "stage" | "selection";
+  viewOpts: ViewOpts;
   show: {
     rulers: boolean; grid: boolean; guides: boolean;
     snapGrid: boolean; snapGuides: boolean; snapObjects: boolean;
@@ -109,6 +122,7 @@ export interface S {
   warpEdit: boolean; // stage is showing/editing the Asset Warp mesh
   weightPaint: boolean; // stage is painting bone weights
   weightBrush: number; // paint strength 0..1
+  recentColors: string[]; // recently applied colours (newest first)
   sceneClip: Scene | null; // copied scene waiting to be pasted
   sceneCtx: Record<string, SceneCtx>; // per-scene editing context, restored on activate
   seqPlay: boolean; // playback runs across all scenes in order
@@ -136,7 +150,7 @@ function initial(): S {
     savedDoc: doc,
     tool: "select",
     toolOpts: {
-      radius: 0, sides: 5, star: true, depth: 50, inner: 0, brushSize: 18, brushMode: "fluid",
+      radius: 0, ovalStart: 0, ovalEnd: 360, sides: 5, star: true, depth: 50, inner: 0, brushSize: 18, brushMode: "fluid",
       brushTaper: 60, brushPressure: true, brushSmoothing: 50,
       smooth: "smooth", eraserMode: "objects", eraserSize: 14,
     },
@@ -156,6 +170,15 @@ function initial(): S {
     onion: { on: getPrefs().onionOn, before: 2, after: 2, outline: false },
     view: { zoom: 1, ox: 0, oy: 0 },
     fitTick: 0,
+    fitMode: "stage",
+    viewOpts: loadJSON<ViewOpts>("anistudio:viewopts", {
+      pasteboard: "#34353c",
+      snapTol: 6,
+      quality: "full",
+      guideLock: false,
+      units: "px",
+      showGuides: true,
+    }),
     show: { rulers: true, grid: false, guides: true, snapGrid: false, snapGuides: true, snapObjects: true, camera: false, bones: true, safe: false },
     boneId: null,
     onionMode: "all",
@@ -174,6 +197,13 @@ function initial(): S {
     warpEdit: false,
     weightPaint: false,
     weightBrush: 0.85,
+    recentColors: (() => {
+      try {
+        return JSON.parse(localStorage.getItem("anistudio:recent") || "[]") as string[];
+      } catch {
+        return [];
+      }
+    })(),
     sceneClip: null,
     sceneCtx: {},
     seqPlay: false,
@@ -183,6 +213,7 @@ function initial(): S {
 }
 
 let state: S = initial();
+let lastViewOpts = state.viewOpts;
 const subs = new Set<() => void>();
 
 export const getState = () => state;
@@ -194,6 +225,10 @@ export function subscribe(fn: () => void) {
 }
 export function set(patch: Partial<S> | ((s: S) => Partial<S>)) {
   state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
+  if (state.viewOpts !== lastViewOpts) {
+    lastViewOpts = state.viewOpts;
+    try { localStorage.setItem("anistudio:viewopts", JSON.stringify(state.viewOpts)); } catch { /* quota */ }
+  }
   subs.forEach((f) => f());
 }
 export function useStore<T>(sel: (s: S) => T): T {
