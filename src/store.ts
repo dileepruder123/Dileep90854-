@@ -3,6 +3,9 @@ import type { Doc, Fill, Keyframe, Layer, Obj } from "./model/types";
 import { demoDoc, makeDoc, mkLayer, uid } from "./model/factory";
 import type { Scene } from "./model/types";
 import { normalizeScenes, syncActiveScene } from "./model/scenes";
+import { sceneLength, sequencePlan } from "./engine/scenes";
+import { buildSceneFile, parseSceneFile, remapSceneFile } from "./io/sceneFile";
+import { getImageData, getSoundData } from "./engine/assets";
 import { resolveLayer, timelineLength } from "./engine/timeline";
 import { applyRigToObjs } from "./engine/rig";
 import { getPrefs } from "./prefs";
@@ -106,6 +109,9 @@ export interface S {
   warpEdit: boolean; // stage is showing/editing the Asset Warp mesh
   weightPaint: boolean; // stage is painting bone weights
   weightBrush: number; // paint strength 0..1
+  sceneClip: Scene | null; // copied scene waiting to be pasted
+  sceneCtx: Record<string, SceneCtx>; // per-scene editing context, restored on activate
+  seqPlay: boolean; // playback runs across all scenes in order
   version: number;
   tlZoom: number;
 }
@@ -168,6 +174,9 @@ function initial(): S {
     warpEdit: false,
     weightPaint: false,
     weightBrush: 0.85,
+    sceneClip: null,
+    sceneCtx: {},
+    seqPlay: false,
     version: 0,
     tlZoom: getPrefs().timelineZoom,
   };
@@ -301,6 +310,22 @@ export function openDemo() {
 
 
 // ------------------------------------------------------------------ scenes
+export interface SceneCtx {
+  frame: number;
+  activeLayerId: string;
+  selIds: string[];
+}
+
+/** Snapshot of the editing context for the scene we are leaving. */
+function snapshotSceneCtx(): Record<string, SceneCtx> {
+  const id = state.doc.activeSceneId;
+  if (!id || state.editStack.length) return state.sceneCtx;
+  return {
+    ...state.sceneCtx,
+    [id]: { frame: state.frame, activeLayerId: state.activeLayerId, selIds: [...state.selIds] },
+  };
+}
+
 function resetSceneEditingContext() {
   const first = state.doc.layers[0];
   set({
@@ -350,11 +375,56 @@ export function activateScene(sceneId: string) {
   if (!canEditScenes() || sceneId === state.doc.activeSceneId) return;
   const target = state.doc.scenes?.find((scene) => scene.id === sceneId);
   if (!target) return;
+  const ctx = snapshotSceneCtx();
   mutate("Switch Scene", (doc) => {
     doc.activeSceneId = sceneId;
     doc.layers = structuredClone(target.layers);
   });
-  resetSceneEditingContext();
+  // Restore this scene's own editing context so navigation never loses place.
+  const saved = ctx[sceneId];
+  const len = sceneLength(target);
+  const layerIds = new Set(state.doc.layers.map((l) => l.id));
+  const liveIds = new Set(state.doc.layers.flatMap((l) => l.keys.flatMap((k) => k.objs.map((o) => o.id))));
+  set({
+    sceneCtx: ctx,
+    frame: saved ? Math.max(0, Math.min(len - 1, saved.frame)) : 0,
+    activeLayerId: saved && layerIds.has(saved.activeLayerId) ? saved.activeLayerId : (state.doc.layers[0]?.id ?? ""),
+    selIds: saved ? saved.selIds.filter((id) => liveIds.has(id)) : [],
+    selFrames: null,
+    editStack: [],
+    editFrames: [],
+    playing: false,
+    libSel: null,
+  });
+}
+
+export function nextScene() {
+  const scenes = state.doc.scenes ?? [];
+  const idx = scenes.findIndex((sc) => sc.id === state.doc.activeSceneId);
+  if (idx < 0 || idx >= scenes.length - 1) return toast(scenes.length <= 1 ? "Only one scene in this document" : "Last scene");
+  activateScene(scenes[idx + 1].id);
+}
+
+export function prevScene() {
+  const scenes = state.doc.scenes ?? [];
+  const idx = scenes.findIndex((sc) => sc.id === state.doc.activeSceneId);
+  if (idx <= 0) return toast(scenes.length <= 1 ? "Only one scene in this document" : "First scene");
+  activateScene(scenes[idx - 1].id);
+}
+
+/** Switch scene without touching undo history (used by sequence playback). */
+export function showSceneForPlayback(sceneId: string) {
+  const doc = state.doc;
+  const target = doc.scenes?.find((sc) => sc.id === sceneId);
+  if (!target) return;
+  const synced = syncActiveScene(doc);
+  set({
+    doc: { ...synced, activeSceneId: sceneId, layers: structuredClone(target.layers) },
+    frame: 0,
+    selIds: [],
+    selFrames: null,
+    activeLayerId: target.layers[0]?.id ?? "",
+  });
 }
 
 export function addScene() {
@@ -424,6 +494,97 @@ export function deleteScene(sceneId: string) {
   toast("Scene deleted. Use Undo to restore it.");
 }
 
+export function copyScene(sceneId?: string) {
+  const doc = syncActiveScene(state.doc);
+  const target = sceneId ? doc.scenes?.find((sc) => sc.id === sceneId) : doc.scenes?.find((sc) => sc.id === doc.activeSceneId);
+  if (!target) return toast("No scene to copy");
+  set({ sceneClip: structuredClone(target) });
+  toast(`Copied "${target.name}"`);
+}
+
+export function pasteScene() {
+  if (!canEditScenes()) return;
+  const clip = state.sceneClip;
+  if (!clip) return toast("Copy a scene first");
+  const doc = syncActiveScene(state.doc);
+  const copy = freshSceneCopy(clip);
+  copy.name = uniqueSceneName(clip.name, doc.scenes ?? []);
+  const activeIdx = (doc.scenes ?? []).findIndex((sc) => sc.id === doc.activeSceneId);
+  mutate("Paste Scene", (d) => {
+    const scenes = [...(d.scenes ?? [])];
+    scenes.splice(activeIdx < 0 ? scenes.length : activeIdx + 1, 0, copy);
+    d.scenes = scenes;
+    d.activeSceneId = copy.id;
+    d.layers = structuredClone(copy.layers);
+  });
+  resetSceneEditingContext();
+  toast(`Pasted "${copy.name}"`);
+}
+
+/** Portable payload for the active (or given) scene, including asset bytes. */
+export function sceneFileFor(sceneId?: string) {
+  const doc = syncActiveScene(state.doc);
+  const scene = sceneId ? doc.scenes?.find((sc) => sc.id === sceneId) : doc.scenes?.find((sc) => sc.id === doc.activeSceneId);
+  if (!scene) return null;
+  const assets: Record<string, { name: string; kind: "image" | "audio"; data: string }> = {};
+  for (const item of Object.values(doc.media)) {
+    const data = item.type === "image" ? getImageData(item.id) : getSoundData(item.id)?.data ?? null;
+    if (data) assets[item.id] = { name: item.name, kind: item.type, data };
+  }
+  return buildSceneFile(doc, scene, assets);
+}
+
+export function importSceneFromJSON(raw: string, fileName = "Imported scene") {
+  if (!canEditScenes()) return;
+  let file;
+  try {
+    file = parseSceneFile(raw);
+  } catch (err) {
+    toast(err instanceof Error ? err.message : "Could not read that scene file");
+    return;
+  }
+  let createdId = "";
+  mutate("Import Scene", (d) => {
+    const { scene, symbols, media } = remapSceneFile(d, file);
+    scene.name = uniqueSceneName(file.name || fileName.replace(/\.\w+$/, ""), d.scenes ?? []);
+    d.symbols = { ...d.symbols, ...symbols };
+    d.media = { ...d.media, ...media };
+    d.scenes = [...(d.scenes ?? []), scene];
+    d.activeSceneId = scene.id;
+    d.layers = structuredClone(scene.layers);
+    createdId = scene.id;
+  });
+  if (!createdId) return;
+  resetSceneEditingContext();
+  toast(`Imported "${getState().doc.scenes?.find((sc) => sc.id === createdId)?.name ?? fileName}"`);
+}
+
+export function downloadSceneFile(sceneId?: string) {
+  const file = sceneFileFor(sceneId);
+  if (!file) return toast("No active scene");
+  const blob = new Blob([JSON.stringify(file, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${file.name.replace(/[^\w.-]+/g, "_") || "scene"}.scene.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`Exported "${file.name}"`);
+}
+
+/** Play the whole document: scenes run in order with their own lengths/fps. */
+export function playSequence() {
+  if (state.editStack.length) return toast("Exit symbol editing to preview the sequence");
+  const plan = sequencePlan(state.doc);
+  if (!plan.length) return;
+  showSceneForPlayback(plan[0].scene.id);
+  set({ frame: 0, playing: true, seqPlay: true, loop: false });
+}
+
+export function toggleSeqPlay() {
+  set({ seqPlay: !state.seqPlay });
+}
+
 export function moveScene(sceneId: string, direction: -1 | 1) {
   if (!canEditScenes()) return;
   const index = (state.doc.scenes ?? []).findIndex((scene) => scene.id === sceneId);
@@ -450,6 +611,11 @@ export function curLayers(s: S = state): Layer[] {
   return ctxLayers(s.doc, s.editStack);
 }
 export function curLength(s: S = state): number {
+  // A scene may pin its own length; inside a symbol the symbol's layers win.
+  if (!s.editStack.length) {
+    const scene = s.doc.scenes?.find((sc) => sc.id === s.doc.activeSceneId);
+    if (scene && typeof scene.frames === "number" && scene.frames > 0) return Math.round(scene.frames);
+  }
   return timelineLength(curLayers(s));
 }
 export function activeLayer(s: S = state): Layer | undefined {

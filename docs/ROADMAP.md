@@ -72,7 +72,52 @@ exporters (spritesheet, editable HTML5) ──► Export modal
 - Honest boundary: lip-sync is amplitude/tilt classification, not phoneme recognition;
   warp is a single mesh per object (no pins/depth layers).
 
-## Phase 5 — Camera & visual systems (slices in this build)
+## Phase 5 — Scenes, stage, vector tools, colour & text (in progress)
+### Part A — Multiple scenes — COMPLETE
+- `src/engine/scenes.ts`: per-scene `sceneLength` (explicit `frames` or longest
+  layer), `sceneFps`, `sceneBackground`, `sceneCamera`, `sequencePlan` (each scene
+  laid onto the document frame grid using its own fps), `sequenceLength`,
+  `sceneAtSequenceFrame`, `transitionAlpha`.
+- `src/io/sceneFile.ts`: self-contained `anistudio-scene` v1 files — scene layers,
+  transitively referenced symbols, media metadata and optional asset data URLs;
+  `parseSceneFile` validates, `remapSceneFile` gives every id a fresh value and
+  repoints symbol/media references (media is reused when name+kind already exist).
+- `store.ts`: `copyScene`, `pasteScene`, `importSceneFromJSON`, `downloadSceneFile`,
+  `sceneFileFor`, `nextScene`/`prevScene`, `playSequence`, `showSceneForPlayback`,
+  per-scene editing context (`sceneCtx`) restored on every switch, `curLength`
+  honours a scene's pinned frame range.
+- Playback clock (App) runs sequences scene-by-scene with per-scene fps and audio
+  restart; `Stage` draws the "fade" transition dip.
+- UI: `ScenePanel` rebuilt — live thumbnails, copy/paste/import/export, drag-to-
+  reorder, prev/next, sequence preview button, per-scene length/fps readout;
+  `SceneSettings` gained `len` + `fade` fields; Timeline toolbar gained a scene
+  chip with prev/next; File/Scenes menus + `scene.*` commands.
+- Honest boundaries: "fade" is a dip-from-black (no cross-fade of two live
+  scenes); exports use the document frame rate when a scene overrides fps.
+
+### Part B — Professional stage / viewport — next
+Zoom %, pan, rulers, guides + snapping, grid, smart guides, safe areas and camera
+overlay already exist; remaining: extended pasteboard parameters, pasteboard
+colour, guide locking, per-guide visibility, snap tolerance UI, stage overlays and
+outline/wireframe view quality controls.
+
+### Part C — Drawing & vector tools — partially present
+Exists: selection/subselection/lasso-by-polygon, free transform, gradient
+transform, zoom/hand, rect/oval/star/polygon/line/pen/pencil/brush/bucket/ink
+bottle/eyedropper/eraser, Bézier handle editing, boolean ops, merge drawing, trace.
+Remaining: group/ungroup, select-similar/select-by-fill, paste attributes,
+break-apart parity details, arc/donut/spiral presets, polygon-lasso UI, pivot and
+bitmap-selection tools.
+
+### Part D — Colour / fill / stroke — mostly present
+RGB/HSL/HSV/HEX picker, swatches, gradients with on-stage handles, dash/cap/join,
+fill+stroke independence all exist. Remaining: palette import/export, named colour
+sets, bitmap/pattern fills, gradient repeat modes, variable-width strokes.
+
+### Part E — Text & typography — missing
+Area (wrapping) text boxes and text-on-path are not implemented yet.
+
+## Phase 5b — Camera & visual systems (slices in this build)
 - Camera state in doc + `RenderOpts.camera` transform + Camera panel + keyframeable
   via propkeys. Blend modes (12 canvas-supported) + filter stack (contrast,
   saturate, hue, sepia, grayscale, inner glow/shadow approximations).
@@ -172,7 +217,9 @@ exporters (spritesheet, editable HTML5) ──► Export modal
   brush taper/pressure, gradient handles, lasso touch/contain).
 - Phase 3: full Graph Editor tangents, per-property easing curves, shape-hint editing.
 - Phase 4: *done in build 4* (Asset Warp, lip-sync, weight painting).
-- Phase 5: genuine WebGL renderer, 3D transforms, bevel/gradient filters.
+- Phase 5: parts B–E above (stage parameters, group/ungroup & select-similar,
+  palette import/export, bitmap/pattern fills, area text + text-on-path, genuine
+  WebGL renderer, 3D transforms, bevel/gradient filters).
 - Phase 6: video import, layered PSD import, audio clip split/join UI, library folders UI.
 - Phase 7: runtime event system (mouse/keyboard/touch) in published output, components.
 - Phase 8: MP4 via WebCodecs where available, batch export, publish profiles UI.

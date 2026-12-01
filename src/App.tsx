@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { getState, set, subscribe, useStore, isDirty, curLength, type Workspace } from "./store";
+import { getState, set, subscribe, useStore, isDirty, curLength, showSceneForPlayback, type Workspace } from "./store";
+import { activeScene, sceneFps } from "./engine/scenes";
 import { eventCombo, findCmd, importFile } from "./commands";
 import { playAudioFrom, stopAudio } from "./engine/audio";
 import { clearRecovery, pushHistory, writeRecovery } from "./io/project";
@@ -193,24 +194,39 @@ export default function App() {
       return;
     }
     const s0 = getState();
-    if (!s0.editStack.length) playAudioFrom(s0.doc.layers, s0.frame, s0.doc.fps, s0.mute);
+    if (!s0.editStack.length) playAudioFrom(s0.doc.layers, s0.frame, sceneFps(s0.doc, activeScene(s0.doc)), s0.mute);
     let raf = 0;
     let last = performance.now();
     let acc = 0;
     const loop = (t: number) => {
       const s = getState();
-      acc += Math.min(0.25, (t - last) / 1000) * s.doc.fps;
+      // each scene may carry its own frame rate
+      acc += Math.min(0.25, (t - last) / 1000) * sceneFps(s.doc, activeScene(s.doc));
       last = t;
       while (acc >= 1) {
         acc -= 1;
         const len = curLength(s);
         let nf = getState().frame + 1;
         if (nf >= len) {
-          if (s.loop) {
+          // sequence playback walks the scene list instead of looping one scene
+          const scenes = s.seqPlay && !s.editStack.length ? s.doc.scenes ?? [] : [];
+          const idx = scenes.findIndex((sc) => sc.id === s.doc.activeSceneId);
+          const nextScene = idx >= 0 ? scenes[idx + 1] : undefined;
+          if (nextScene) {
+            showSceneForPlayback(nextScene.id);
+            playAudioFrom(nextScene.layers, 0, sceneFps(s.doc, nextScene), s.mute);
             nf = 0;
-            if (!s.editStack.length) playAudioFrom(s.doc.layers, 0, s.doc.fps, s.mute);
+          } else if (s.loop) {
+            const first = s.seqPlay ? scenes[0] : undefined;
+            if (first) {
+              showSceneForPlayback(first.id);
+              playAudioFrom(first.layers, 0, sceneFps(s.doc, first), s.mute);
+            } else if (!s.editStack.length) {
+              playAudioFrom(s.doc.layers, 0, sceneFps(s.doc, activeScene(s.doc)), s.mute);
+            }
+            nf = 0;
           } else {
-            set({ playing: false });
+            set({ playing: false, seqPlay: false });
             return;
           }
         }

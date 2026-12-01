@@ -291,6 +291,8 @@ export interface Scene {
   fps?: number; // scene frame rate override (falls back to doc.fps)
   camera?: CameraState; // scene camera (falls back to doc.camera)
   transition?: "none" | "fade" | "cut"; // transition into this scene
+  transitionDur?: number; // fade length in frames (default 12)
+  frames?: number; // scene length in its own frame rate (default: longest layer)
 }
 
 export type SymbolType = "graphic" | "movieclip" | "button";

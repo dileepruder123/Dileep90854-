@@ -1,8 +1,11 @@
 import * as A from "./actions";
-import { curLength, getState, mutate, set, toast, WORKSPACES, type ToolId } from "./store";
+import {
+  copyScene, curLength, downloadSceneFile, getState, importSceneFromJSON, nextScene, pasteScene, playSequence,
+  prevScene, set, toast, WORKSPACES, type ToolId,
+} from "./store";
 import { loadDocument } from "./store";
 import {
-  backupProjectFile, exportSceneFile, freshSceneIds, parseProject, parseScene, saveAsProjectFile,
+  backupProjectFile, parseProject, saveAsProjectFile,
   saveCopyProjectFile, saveProjectFile,
 } from "./io/project";
 import * as P from "./advanced";
@@ -76,28 +79,11 @@ function saveAs() {
 }
 
 function exportActiveScene() {
-  const s = getState();
-  const scene = s.doc.scenes?.find((sc) => sc.id === s.doc.activeSceneId) ?? s.doc.scenes?.[0];
-  if (!scene) {
-    toast("No scene to export.");
-    return;
-  }
-  exportSceneFile(scene);
-  toast(`Exported scene “${scene.name}”`);
+  downloadSceneFile();
 }
 
 async function importSceneFile(f: File) {
-  try {
-    const scene = freshSceneIds(parseScene(await f.text()));
-    const d = getState().doc;
-    if (!d.scenes) return;
-    mutate("Import Scene", (doc) => {
-      doc.scenes = [...(doc.scenes ?? []), { ...scene, name: `${scene.name} (imported)` }];
-    });
-    toast(`Imported scene “${scene.name}”`);
-  } catch (e) {
-    toast((e as Error).message);
-  }
+  importSceneFromJSON(await f.text(), f.name);
 }
 
 function keyAllProps() {
@@ -120,6 +106,12 @@ export const COMMANDS: Cmd[] = [
   { id: "file.validate", label: "Validate Project…", cat: "File", run: () => set({ modal: "validate" }) },
   { id: "file.backup", label: "Download Backup", cat: "File", run: () => { backupProjectFile(getState().doc); toast("Backup downloaded"); } },
   { id: "file.importScene", label: "Import Scene…", cat: "File", run: () => pickFile(".scene,.json,application/json", (f) => void importSceneFile(f)) },
+  { id: "file.exportScene", label: "Export Scene…", cat: "File", run: exportActiveScene },
+  { id: "scene.copy", label: "Copy Scene", cat: "Scenes", run: () => copyScene() },
+  { id: "scene.paste", label: "Paste Scene", cat: "Scenes", run: pasteScene },
+  { id: "scene.next", label: "Next Scene", cat: "Scenes", run: nextScene },
+  { id: "scene.prev", label: "Previous Scene", cat: "Scenes", run: prevScene },
+  { id: "scene.playSequence", label: "Play Scene Sequence", cat: "Scenes", run: playSequence },
   { id: "file.exportScene", label: "Export Active Scene…", cat: "File", run: exportActiveScene },
   // Edit
   { id: "edit.undo", label: "Undo", cat: "Edit", key: "Ctrl+Z", run: A.undo },

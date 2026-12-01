@@ -23,6 +23,8 @@ export function normalizeScenes(doc: Doc): Doc {
       fps: typeof item.fps === "number" ? item.fps : undefined,
       camera: item.camera && typeof item.camera === "object" ? structuredClone(item.camera) : undefined,
       transition: item.transition === "fade" || item.transition === "cut" ? item.transition : undefined,
+      transitionDur: typeof item.transitionDur === "number" && item.transitionDur > 0 ? item.transitionDur : undefined,
+      frames: typeof item.frames === "number" && item.frames > 0 ? Math.round(item.frames) : undefined,
     });
   }
 

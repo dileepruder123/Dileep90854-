@@ -1003,6 +1003,26 @@ export function SceneSettings() {
         <NumField label="z" value={cam.zoom} step={0.05} onChange={(v) => P.setSceneProps(scene.id, { camera: { ...cam, zoom: v } })} className="w-16" />
       </Row>
       <Row>
+        <NumField
+          label="len"
+          value={scene.frames ?? 0}
+          min={0}
+          max={100000}
+          decimals={0}
+          title="Scene length in frames · 0 = longest layer"
+          onChange={(v) => P.setSceneProps(scene.id, { frames: v > 0 ? Math.round(v) : undefined })}
+        />
+        <NumField
+          label="fade"
+          value={scene.transitionDur ?? 12}
+          min={1}
+          max={240}
+          decimals={0}
+          title="Fade-in length in frames"
+          onChange={(v) => P.setSceneProps(scene.id, { transitionDur: Math.round(v) })}
+        />
+      </Row>
+      <Row>
         <Select
           value={scene.transition ?? "none"}
           onChange={(v) => P.setSceneProps(scene.id, { transition: v })}

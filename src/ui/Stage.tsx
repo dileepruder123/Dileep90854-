@@ -17,6 +17,7 @@ import { cameraAt } from "../engine/camera";
 import { bonesAtFrame, solveFK } from "../engine/rig";
 import type { Fill, Gradient, Obj, PathNode, ShapeObj } from "../model/types";
 import { meshCells, nodeIndex } from "../engine/warp";
+import { activeScene, sceneBackground, transitionAlpha } from "../engine/scenes";
 import { nudgeWarpPoint, paintSkinWeight } from "../advanced";
 import { mkOval, mkPath, mkRect, mkStar, node } from "../model/factory";
 import { openContextMenu, cx, IconBtn } from "./common";
@@ -229,7 +230,7 @@ export default function Stage() {
     ctx.scale(z, z);
     ctx.shadowColor = "rgba(0,0,0,.5)";
     ctx.shadowBlur = 24;
-    ctx.fillStyle = d.bg;
+    ctx.fillStyle = sceneBackground(d, activeScene(d));
     ctx.fillRect(0, 0, d.w, d.h);
     ctx.restore();
 
@@ -250,6 +251,19 @@ export default function Stage() {
     }
     renderLayers(ctx, layers, s.frame, opts);
     ctx.restore();
+
+    // scene transition: "fade" dips in from black over the first frames
+    if (s.playing) {
+      const alpha = transitionAlpha(activeScene(d), s.frame);
+      if (alpha > 0) {
+        ctx.save();
+        ctx.translate(ox, oy);
+        ctx.scale(z, z);
+        ctx.fillStyle = `rgba(0,0,0,${alpha})`;
+        ctx.fillRect(0, 0, d.w, d.h);
+        ctx.restore();
+      }
+    }
 
     // grid
     if (s.show.grid) {

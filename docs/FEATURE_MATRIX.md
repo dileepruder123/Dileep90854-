@@ -26,7 +26,7 @@ Status key: **Complete** = works end-to-end (saved, rendered, exported).
 |---|---|---|
 | New / Open / Save (.anistudio JSON) | Complete | `io/project.ts`, `commands.ts` |
 | Save As / Save a copy | Missing → **Phase 1** | only `saveProjectFile` exists |
-| Import / Export project | Partial | open + save only; no scene/project export |
+| Import / Export project | Complete | `.anistudio` project + `.scene.json` scene files (self-contained: symbols + media metadata + asset bytes) |
 | Recent projects | Complete | `getRecents()` + StartScreen |
 | Autosave + recovery | Complete | `writeRecovery()` debounced in `App.tsx` |
 | Version history / backup / restore | Missing → **Phase 1** | — |
@@ -37,8 +37,10 @@ Status key: **Complete** = works end-to-end (saved, rendered, exported).
 | Document settings (name/W/H/fps/bg) | Partial | `Modals.tsx DocSettings` — no units/resolution/transparent/orientation/playback/defaults |
 | Presets (9) | Partial | `factory.ts PRESETS` — add ad/edu/presentation/social templates |
 | Scenes: create/rename/duplicate/delete/reorder/switch | Complete | `store.ts` scene ops + `ScenePanel.tsx` |
-| Scenes: copy/paste/import/export/preview | Missing → **Phase 1** | — |
-| Scene-specific bg / fps / camera | Missing → **Phase 1** | `Scene` has only id/name/layers |
+| Scenes: copy/paste/import/export/preview | Complete | `store.copyScene/pasteScene/importSceneFromJSON/downloadSceneFile`, `io/sceneFile.ts`, thumbnails in `ScenePanel` |
+| Scene-specific bg / fps / camera / length / transition | Complete | `Scene.bg/fps/camera/frames/transition/transitionDur`, `engine/scenes.ts` |
+| Scene navigation that keeps editing context | Complete | `store.sceneCtx` (frame/layer/selection restored per scene), `activateScene` |
+| Scene playback / sequence preview (fade transitions) | Complete | `store.playSequence`, `showSceneForPlayback`, App playback clock, fade overlay in `Stage` |
 
 ## B. Stage / rendering
 | Feature | Status | Evidence |
