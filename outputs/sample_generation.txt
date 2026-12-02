@@ -1,0 +1,66 @@
+DILEEP-GPT samples  (checkpoint: checkpoints/best_model.pt, step 2900, val loss 1.5974)
+temperature 0.8, top_k 0, seed 1337, 350 new characters per prompt
+
+=== PROMPT: 'To be, or not to be' ===
+To be, or not to be it. We to stelf my ford.
+Enter Rosencrantz.
+
+
+Gertrude. What I'll could heaven, where will I have not. What fardom shall,
+When concert Captain. To Hamlet, it thee black,
+This will the flaw of in his mightn his she
+And from a bark and slong, where's a what
+And in like his not.
+Horatio. And like toge, for nor spleeak,
+Speak to carce sray of the oft?
+
+=== PROMPT: 'Hamlet. ' ===
+Hamlet. Polonius.
+Father's I have will read try for you.
+Hamlet. So, will not the state these her tee of Players.
+Enter And Hamlet, Ghost.
+
+
+AExeunt Claudius. A hart a importion; who treat you at elike them the distrous?
+Horatio. Heave should me.
+Could Hold I us shall thou sea way with the playing love pay;
+And that leng him most it play, her dead,
+Which s
+
+=== PROMPT: 'Enter Ghost.' ===
+Enter Ghost.
+
+Hamlet. Lady, my lord?
+Hamlet. I how this sow the surp!
+[Eprit Horatio.]
+I dat, love in the Prayer.
+
+
+There's man th' and of in my lord?
+Hamlet. It will not come and she presseal,
+Her you shall it. Good my lord, what I do come you!
+Hamlet. I would have we reet own your aught that guilty.'
+This the very soome me.
+Hamlet. How show thy could seee yo
+
+=== PROMPT: 'Ophelia. ' ===
+Ophelia. I canot eyes soome you by you conservence!
+Father's Ghost to my father's death.
+Rosencrantz. I will not know not say; my lord,
+Hamlet Denmark her opesiner spirits be if the stage.
+
+Beardo. How his is is most a courpesing day,
+The graces gentled and unwerend was to me?
+First Clown. To will not be takes of this to is is be!
+And that enture my coust g
+
+=== PROMPT: 'Frailty, thy name is ' ===
+Frailty, thy name is from advilence. My lord,
+might with us a with love us; and 'tis time here for ported.
+Bernardo. My lord, not he call this she state and is and seet
+To not in go!
+Laertes. [without seemss a as do crestant)
+Should my lord.
+Hamlet. For the may freeends and bear their with net, and what is doth the soul
+will o'er partial them] What graces watch, lord,
+
